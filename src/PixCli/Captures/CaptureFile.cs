@@ -29,12 +29,8 @@ public sealed class CaptureFile
     public required CaptureKind Kind { get; init; }
     public required DateTime LastWriteUtc { get; init; }
 
-    /// <summary>
-    /// GPU captures only: the uint32 at offset 68 of the GFXA header. Observed values: 2 for
-    /// captures written by PIX 2505.30, 3 for captures from a newer PIX (2610.28 announced a new
-    /// GPU capture format). Interpretation is empirical, not documented.
-    /// </summary>
-    public uint? GpuFormatVersion { get; init; }
+    /// <summary>GPU captures only: empirical header layout (not documented by PIX).</summary>
+    public GpuContainer? Container { get; init; }
 
     public JsonObject ToKey() => new()
     {
@@ -42,7 +38,7 @@ public sealed class CaptureFile
         ["bytes"] = Bytes,
         ["sha256"] = Sha256,
         ["kind"] = KindName(Kind),
-        ["gpuFormatVersion"] = GpuFormatVersion,
+        ["gpuContainer"] = Container?.ToJson(),
     };
 
     public static string KindName(CaptureKind kind) => kind switch
@@ -64,7 +60,7 @@ public sealed class CaptureFile
         }
         var info = new FileInfo(full);
         using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var head = new byte[72];
+        var head = new byte[GpuContainer.HeaderBytes];
         int read = stream.Read(head, 0, head.Length);
         stream.Position = 0;
         string sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
@@ -76,7 +72,7 @@ public sealed class CaptureFile
             Sha256 = sha,
             Kind = kind,
             LastWriteUtc = info.LastWriteTimeUtc,
-            GpuFormatVersion = kind == CaptureKind.GpuCapture && read >= 72 ? BitConverter.ToUInt32(head, 68) : null,
+            Container = kind == CaptureKind.GpuCapture ? GpuContainer.Read(head.AsSpan(0, read)) : null,
         };
     }
 
@@ -126,5 +122,45 @@ public sealed class CaptureFile
         {
             throw new PixCliException(ErrorCodes.Internal, $"The caller's capture changed during the operation: {Path}");
         }
+    }
+}
+
+/// <summary>
+/// Empirical GPU capture header layout. Observed (2026-11-19):
+/// <list type="bullet">
+/// <item><c>GFXA</c>@0, <c>GFXB</c>@8, uint32@68 = 2: written by PIX 2505.30.</item>
+/// <item>Same layout, uint32@68 = 3: the user's game captures (written by a build between 2505.30 and 2610.28).</item>
+/// <item><c>GFXA</c>@0, <c>GFXB</c>@8, <c>GFXC</c>@20: written by PIX 2610.28.</item>
+/// </list>
+/// PIX 2610.28 refuses both GFXB-only variants with E_PIX_UNSUPPORTED_FILE_VERSION_OLD_CAN_MIGRATE
+/// and opens them after <c>pixtool upgrade-gpu-capture</c>; 2505.30 opens only the first.
+/// </summary>
+public sealed record GpuContainer(string Layout, uint? LegacyFormatField)
+{
+    public const int HeaderBytes = 72;
+
+    /// <summary>What the admitted 2610.28 host was observed to do with this layout.</summary>
+    public string ObservedOnPix2610_28 => Layout switch
+    {
+        "GFXA/GFXB/GFXC" => "opens",
+        "GFXA/GFXB" => "needs_migration",
+        _ => "unknown",
+    };
+
+    public JsonObject ToJson() => new()
+    {
+        ["layout"] = Layout,
+        ["legacyFormatField"] = LegacyFormatField,
+        ["observedOnPix2610_28"] = ObservedOnPix2610_28,
+        ["basis"] = "empirical header layout; not a documented PIX format version",
+    };
+
+    public static GpuContainer Read(ReadOnlySpan<byte> head)
+    {
+        bool b = head.Length >= 12 && head[8..12].SequenceEqual("GFXB"u8);
+        bool c = head.Length >= 24 && head[20..24].SequenceEqual("GFXC"u8);
+        if (b && c) return new GpuContainer("GFXA/GFXB/GFXC", null);
+        if (b) return new GpuContainer("GFXA/GFXB", head.Length >= 72 ? BitConverter.ToUInt32(head[68..72]) : null);
+        return new GpuContainer("GFXA/unknown", null);
     }
 }

@@ -20,6 +20,8 @@ public static class ErrorCodes
     public const string CaptureNotFound = "capture.not_found";
     public const string CaptureWrongKind = "capture.wrong_kind";
     public const string CaptureNewerThanHost = "capture.newer_than_host";
+    public const string CaptureNeedsMigration = "capture.needs_migration";
+    public const string ReplayDeviceRemoved = "replay.device_removed";
     public const string EventNotFound = "event.not_found";
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";

@@ -157,3 +157,84 @@ process without injection or UI selection, and requests already take semantic ar
   It notes that migration can modify capture files, so run-local copies stay mandatory.
 - Consequence: the admitted host must move to the exact build that wrote the user's captures, and
   the official PIX API must be surveyed before any further L2 probing (rule 1: reuse before probing).
+
+## PIX 2610.28 admission (2026-11-19)
+
+**Install.** The 2610.28 installer replaced 2505.30 (only `InstalledVersions\2610.28` remains).
+All key binaries carry `1.0.2610.28001` / `WinPIX_release_2610.28001`. Changes that matter here:
+- `Microsoft.PIX.Automation.dll` is **gone**; PIX now targets **net10.0** (`WinPix.runtimeconfig.json`).
+  The 2505.30 L2 probe (`tools/probes/pix-host-probe`) is therefore pinned to 2505.30 and dropped
+  from the solution. Its findings stay as history; the 2610.28 L2 path starts from the PIX API.
+- New: `pixapi.dll`, `PixApiCsExt(.experimental).dll`, `include/PixApi*.h`, `lib/PixApi.lib`,
+  `docs/pixapi.zip` (Doxygen), `skills/pix-timing-capture-analysis`, `Tools/DxDmp/agent-kit`,
+  MCP servers `PixTimingCapturesMcp.exe` and `DxDmpMcp.exe`.
+- 2505.30 was retired as an admitted host: no longer installed here, so no longer testable.
+
+**pixtool.** Same 17 required commands plus `upgrade-gpu-capture <src> [--dest=<dst>]` (without
+`--dest` it overwrites the source; pix-cli always passes `--dest`). New `open-capture` options:
+`--disable-gpu-plugins`, `--enable-recreate-at-gpuva`, `--disable-application-specific-driver-state`,
+`--force-set-application-specific-driver-state`. `take-new-timing-capture` gained `--circular`,
+`--etl`, `--minimal-instrumentation` and others; the camelCase spellings still work.
+Shell note: PowerShell 7 rewrites `--setenv="A=B"` before pixtool sees it; pass the whole
+pixtool command line as one raw string (`Start-Process -ArgumentList '<raw>'`), as `PixtoolCommandLine` does.
+
+**Capture format.** 2610.28 refuses every older GPU capture with
+`E_PIX_UNSUPPORTED_FILE_VERSION_OLD_CAN_MIGRATE` ("use the Convert menu to migrate") — both the
+2505.30 fixture and the user's game captures. `upgrade-gpu-capture --dest` migrates them
+(game: 3.3 GB in ~20 s; the source SHA-256 was re-checked and is unchanged). Empirical header layouts:
+
+| Writer | Header | uint32@68 | 2505.30 | 2610.28 |
+|---|---|---|---|---|
+| 2505.30 | `GFXA`@0 `GFXB`@8 | 2 | opens | needs migration |
+| game captures (some build between) | `GFXA`@0 `GFXB`@8 | 3 | `E_PIX_NEWER_FILE_VERSION` | needs migration |
+| 2610.28 | `GFXA`@0 `GFXB`@8 `GFXC`@20 | — | (not tried) | opens |
+
+`capture.info` reports this as `gpuContainer` (layout, legacy field, observed behaviour on 2610.28),
+labelled empirical. New error codes `capture.needs_migration`, `replay.device_removed`; new atom
+`capture.upgrade` (writes only `--out`, works on a run-local copy).
+
+**Fixture re-run.** Recaptured with 2610.28 (GPU 329 KB, timing 8.3 MB). All verified rows pass
+unchanged: event list CSV format identical (34 rows, 11 Global IDs), `save-resource`/`save-screenshot`
+PNGs 256×256, timing SQLite schema and `PixStorage.dll` virtual tables unchanged, fixture markers
+match. The migrated 2505.30 capture also yields the same 34 events.
+
+**Game capture (DLSSRR-OFF, migrated).** `gpu.events`: 20,980 events, 3,109 with a Global ID,
+1,174 draws; first open + analysis ~75 s, cached repeat ~6 s (SHA-256 of 3.3 GB dominates).
+`gpu.export-target` fails: replay hits `DXGI_ERROR_DEVICE_REMOVED` (0x887a0005) after ~51 s.
+Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, driver
+32.00.0016.1088 (older than the capture driver). The event list does not need a successful replay.
+
+## PIX API SDK (2610.28, from headers, Doxygen and public metadata only)
+
+- **Entry:** native `pixapi.dll` export `PixCreateFactory` → `IPixFactory`: `OpenGpuCaptureDocument`,
+  `OpenTimingCaptureDocument`, `OpenConnectionDocument`, `OpenDxDumpFileDocument`,
+  `OpenShaderProfilingDocument`, `CreatePixCaptureFileConverter`, `CreateCancellationToken`, `SetLogger`.
+  IUnknown interfaces from the factory (no CoCreateInstance). Logger and notification callbacks
+  arrive on non-COM-initialised internal threads, so sinks must be agile.
+- **GPU capture:** the document gives static facts without replay (`GetFileInfo`, `GetQueues`,
+  `GetD3D12Resources`, `GetD3D12ApiObjects`, `GetProgramState(event)`, `GetCapturedScreenshot`).
+  `GetAnalysis` → `Connect` → `GetAdapters` → `StartAnalysis(PIX_ANALYSIS_PARAMS)` → analysis
+  calls (timing, counters, occupancy, texture/buffer bytes, DrPix) → `StopAnalysis`/`Disconnect`.
+  `OnIncompatibleDevice` / `PIX_ANALYSIS_FLAG_IGNORE_INCOMPATIBILITIES` exist (relevant to the
+  device-removed replay above).
+- **Converter:** `IPixCaptureFileConverter::GetGpuCaptureFileFormat` (`PRE2026` / `2026` = current)
+  and `UpgradeGpuCaptureFile(src, dst)` — the official form of `capture.info`'s empirical layout.
+- **Process model:** in-process DLL that spawns `WinPixServices` / `WinPixEngineHost`; rule 8 still
+  requires our own bounded host process around it.
+- **Bindings:** `PixApiCsExt.dll` targets **net10.0** (CsWin32 projections in `Microsoft.PIX`,
+  helpers in `Microsoft.PIX.Extension.*`); `PixApiCsExt.experimental.dll` is a superset adding
+  `Microsoft.PIX.Internal.*` (shader debugging traces, live debugging). Python via pythonnet
+  (documented in `index.html`). pix-cli is net8.0, so the API host is a separate net10.0 process.
+- **Identity:** `PIX_EVENT_INFO { Name, GpuId, EffectiveGpuIdIndex, Index, ParentIndex, Color,
+  ApiCallData, CommandListId, MomentHandle }`, fields undocumented. Inferred: `GpuId` = Global ID,
+  `Index` = per-queue event index. Must match pixtool's event list before any API event atom ships.
+  Resources/views/events passed back must be PIX-created for the same analysis instance
+  (`E_INVALIDARG` otherwise), so each atom re-resolves its keys (rule 5).
+- **Gaps:** no pixel history, mesh/VS output, state or shader references, warnings/checklist,
+  debug-layer messages, acceleration-structure contents, DXR invocations, Mods. `IPixD3DState`
+  (viewports, scissors, root args) exists only for DX dumps. Some texture formats return `E_NOTIMPL`.
+- **Also shipped:** `DxDmp.exe` (official DX dump CLI), `PixTimingCapturesMcp.exe` (MCP v0.1.0:
+  cpu sampling/scheduling/timeline, gpu, io, memory, metrics; its `tc_migrate_capture` "can modify
+  the original file"), `DxDmpMcp.exe` (needs ASP.NET Core 10, not installed), agent skills under
+  `skills/` and `Tools/DxDmp/agent-kit`. No licence text for `pixapi` found besides `ThirdPartyNotices.txt`.
+- Per-row coverage is in the capability matrix (Source `API`, `API (partial)`, `API-x`).

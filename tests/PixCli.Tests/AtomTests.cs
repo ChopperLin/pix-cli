@@ -9,7 +9,7 @@ namespace PixCli.Tests;
 
 public class EventListCsvTests
 {
-    // Verbatim pixtool 2505.30 output for the d3d12 fixture (first rows).
+    // Verbatim pixtool 2505.30 output for the d3d12 fixture (first rows); 2610.28 parses identically (fixture suite).
     private const string FixtureCsv =
         "Queue ID, Parent, Name, Global ID\n" +
         "0, -1, Signal, 1\n" +
@@ -103,6 +103,44 @@ public class CaptureFileTests
     }
 }
 
+public class GpuContainerTests
+{
+    private static byte[] Header(params (int offset, string tag)[] tags)
+    {
+        var b = new byte[GpuContainer.HeaderBytes];
+        foreach (var (o, t) in tags) Encoding.ASCII.GetBytes(t).CopyTo(b, o);
+        return b;
+    }
+
+    [Fact]
+    public void Recognises2610Layout()
+    {
+        var c = GpuContainer.Read(Header((0, "GFXA"), (8, "GFXB"), (20, "GFXC")));
+        Assert.Equal("GFXA/GFXB/GFXC", c.Layout);
+        Assert.Equal("opens", c.ObservedOnPix2610_28);
+        Assert.Null(c.LegacyFormatField);
+    }
+
+    [Fact]
+    public void LegacyLayoutNeedsMigration()
+    {
+        var b = Header((0, "GFXA"), (8, "GFXB"));
+        BitConverter.GetBytes(3u).CopyTo(b, 68);
+        var c = GpuContainer.Read(b);
+        Assert.Equal("GFXA/GFXB", c.Layout);
+        Assert.Equal(3u, c.LegacyFormatField);
+        Assert.Equal("needs_migration", c.ObservedOnPix2610_28);
+    }
+
+    [Fact]
+    public void LogFactReadsDeviceLines()
+    {
+        string log = "  1.8: Capture device: NVIDIA GeForce RTX 5070 Ti. Driver: 32.00.0016.1742\n  1.8: Analysis device: X\n";
+        Assert.Equal("NVIDIA GeForce RTX 5070 Ti. Driver: 32.00.0016.1742", PixtoolRunner.LogFact(log, "Capture device: "));
+        Assert.Null(PixtoolRunner.LogFact(log, "Nope: "));
+    }
+}
+
 public class PagingTests
 {
     [Fact]
@@ -174,6 +212,28 @@ public class FixtureOracleTests
         Assert.Equal("Frame / OffscreenPass", data["event"]!["path"]!.GetValue<string>());
         Assert.Equal(256, data["artifact"]!["width"]!.GetValue<int>());
         Assert.Equal(256, data["artifact"]!["height"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public void LegacyCaptureNeedsMigrationThenMatchesOracle()
+    {
+        // The same fixture captured with PIX 2505.30 (GFXB layout). 2610.28 refuses it until migrated.
+        string? legacy = Fixture(Path.Combine("pix-2505.30", "fixture-gpu.wpix"));
+        if (legacy == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        string sha = CaptureFile.Identify(legacy).Sha256;
+
+        var (text, _) = Program.Run(new[] { "gpu.events", "--capture", legacy, "--workspace", ws });
+        Assert.Equal(ErrorCodes.CaptureNeedsMigration, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
+
+        string upgraded = Path.Combine(ws, "upgraded.wpix");
+        var up = Run("capture.upgrade", "--capture", legacy, "--workspace", ws, "--out", upgraded);
+        Assert.Equal("GFXA/GFXB/GFXC", up["output"]!["gpuContainer"]!["layout"]!.GetValue<string>());
+        Assert.Equal(sha, CaptureFile.Identify(legacy).Sha256);
+
+        var work = Run("gpu.events", "--capture", upgraded, "--workspace", ws, "--has-global-id", "true", "--limit", "100");
+        Assert.Equal(34, work["eventCountAll"]!.GetValue<int>());
+        Assert.Equal(11, work["total"]!.GetValue<int>());
     }
 
     [Fact]

@@ -105,7 +105,26 @@ public sealed partial class PixtoolRunner
             throw new PixCliException(ErrorCodes.CaptureNewerThanHost,
                 "The capture was written by a newer PIX than the admitted host and cannot be opened.",
                 PixCliException.RecoveryAction("use_matching_pix",
-                    "Install the PIX version that wrote the capture side by side, then pass its directory with --pix-dir once that exact build is admitted. capture.info reports the container format version."),
+                    "Install the PIX version that wrote the capture side by side, then pass its directory with --pix-dir once that exact build is admitted. capture.info reports the (empirical) container layout."),
+                details);
+        }
+        if (output.Contains("E_PIX_UNSUPPORTED_FILE_VERSION_OLD_CAN_MIGRATE", StringComparison.Ordinal))
+        {
+            throw new PixCliException(ErrorCodes.CaptureNeedsMigration,
+                "The capture uses an older GPU capture format that this PIX opens only after migration.",
+                PixCliException.RecoveryAction("upgrade_capture",
+                    "Run `pix-cli capture.upgrade --capture <path> --out <new.wpix>` (writes a new file, never modifies the input), then use the new file."),
+                details);
+        }
+        string log = SafeRead(inv.LogPath);
+        if (log.Contains("device has been removed", StringComparison.OrdinalIgnoreCase) || output.Contains("0x887a0005", StringComparison.OrdinalIgnoreCase))
+        {
+            details["captureDevice"] = LogFact(log, "Capture device: ");
+            details["analysisDevice"] = LogFact(log, "Analysis device: ");
+            throw new PixCliException(ErrorCodes.ReplayDeviceRemoved,
+                "Replay removed the GPU device (DXGI_ERROR_DEVICE_REMOVED); PIX could not replay this capture on this machine.",
+                PixCliException.RecoveryAction("replay_on_matching_gpu",
+                    "Compare captureDevice and analysisDevice. Replay on the capture GPU/driver, or update the analysis driver to at least the capture driver. Facts that need no replay (event list) still work."),
                 details);
         }
         if (output.Contains("E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS", StringComparison.Ordinal))
@@ -119,6 +138,17 @@ public sealed partial class PixtoolRunner
         throw new PixCliException(ErrorCodes.PixtoolFailed,
             $"pixtool exited with code {inv.Process.ExitCode}.",
             PixCliException.RecoveryAction("inspect_run_directory", inv.Process.StdoutPath), details);
+    }
+
+    /// <summary>The rest of the first log line containing <paramref name="prefix"/>, e.g. "Capture device: ...".</summary>
+    internal static string? LogFact(string log, string prefix)
+    {
+        foreach (var line in log.Split('\n'))
+        {
+            int i = line.IndexOf(prefix, StringComparison.Ordinal);
+            if (i >= 0) return line[(i + prefix.Length)..].Trim();
+        }
+        return null;
     }
 
     internal static IEnumerable<string> ErrorLines(string output) =>

@@ -30,21 +30,21 @@ Later:    D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits (needs a 
 
 | Phase | State |
 |---|---|
-| P0 | **Done.** `capabilities`, `describe`, `doctor`, `version`; exact host admission (2505.30), job-contained bounded runner, versioned JSON envelope. |
-| Fixture | **Done.** `fixtures/d3d12-fixture` (deterministic oracle app) + GPU and timing captures under `.local/fixtures`. |
-| P1 | **First slice verified on the fixture:** `capture.info`, `gpu.events` (G0.1 structure), `gpu.screenshot` (G0.3), `gpu.export-target` (G3.2). Counter columns blocked by missing counter permission on this machine. Remaining: X1–X4 acquisition atoms, G0.2, G0.4–G0.7, G5.3. |
+| P0 | **Done.** `capabilities`, `describe`, `doctor`, `version`; exact host admission (2610.28; 2505.30 retired), job-contained bounded runner, versioned JSON envelope. |
+| Fixture | **Done.** `fixtures/d3d12-fixture` (deterministic oracle app) + GPU and timing captures under `.local/fixtures`, re-captured with 2610.28; 2505.30 captures kept as the migration oracle. |
+| P1 | **First slice verified on the fixture:** `capture.info`, `gpu.events` (G0.1 structure), `gpu.screenshot` (G0.3), `gpu.export-target` (G3.2), `capture.upgrade` (migration), all re-verified on 2610.28. Counter columns blocked by missing counter permission on this machine. Remaining: X1–X4 acquisition atoms, G0.2, G0.4–G0.7, G5.3. |
 | P1-T | **Verified on the fixture:** `timing.info`, `timing.events`, `timing.executions`, `timing.counters` (T0.1, T0.2, T1.1–T1.3). |
-| P2 | **Gate passed on the fixture:** headless host opens a run-local copy, analyses it and returns the same 34 events as pixtool. Next: productize the host as a separate bounded process and start P3. |
-| Game capture | **Blocked on host version.** `DLSSRR-OFF/ON.wpix` were written by a newer PIX (format 3) and 2505.30 refuses them. Next: install the PIX build that wrote them (likely 2610.28), admit that exact build, survey its official PIX API SDK, then re-run the verified rows on both hosts. |
+| P2 | **Re-planned.** The 2505.30 gate passed (headless Automation host, 34 events = pixtool), but 2610.28 no longer ships `Microsoft.PIX.Automation`. Next: a separate, bounded net10.0 host over the official PIX API (`PixApiCsExt.dll`); its first gate is `PIX_EVENT_INFO` (Index, ParentIndex, GpuId) matching pixtool's event list on the fixture and the game capture. L2 internal requests only for rows the API lacks (matrix). |
+| Game capture | **Opens after migration.** 2610.28 needs `capture.upgrade` (~20 s per 3.3 GB). `gpu.events` closes on DLSSRR-OFF (20,980 events, 3,109 Global IDs). Replay-dependent atoms (`gpu.export-target`) hit `replay.device_removed` on this machine: capture RTX 5070 Ti / driver 617.42, analysis RTX 5080 / driver 610.88. Next: update the analysis driver (≥ 617.42) or replay on the capture machine. |
 
-43 tests pass (unit + fixture oracle).
+47 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration).
 
 P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
 (same Global IDs, names, queues, timings) before any L2 atom is admitted.
 
 | Phase | Matrix rows | Work | Completion gate | Needs fixture |
 |---|---|---|---|---|
-| P0 | — | Exact PIX host detection (registry `SOFTWARE\Microsoft\PIX\InstalledVersions` + file versions), bounded `pixtool` runner (logs to `.local/`, timeouts, exit-code and log validation), JSON envelope, error codes, `capabilities`, `describe`, `doctor`, `version` | doctor reports exact build 2505.30; runner proves bounded output and cleanup | No |
+| P0 | — | Exact PIX host detection (registry `SOFTWARE\Microsoft\PIX\InstalledVersions` + file versions), bounded `pixtool` runner (logs to `.local/`, timeouts, exit-code and log validation), JSON envelope, error codes, `capabilities`, `describe`, `doctor`, `version` | doctor reports the exact admitted build; runner proves bounded output and cleanup | No |
 | P1 | X1–X4, G0.1–G0.7, G3.2, G5.3 | pixtool atoms; CSV/PNG parsed into paged JSON with provenance | Each atom closes on the real `.wpix` | Yes (game `.wpix`) |
 | P1-T | T0.1–T1.3 | SQLite + `PixStorage.dll` atoms | Closes on a real timing capture; no hardcoded counter IDs | Yes (timing capture) |
 | P2 | G0.8 | Out-of-process `pix-host` that loads PIX's managed assemblies, opens a capture, starts analysis and issues one request. First fix or bypass the `Microsoft.PIX.Automation` init failure (`BooleanSettingTemplate`). Fallback: host `Microsoft.PIX.Core` engine instances directly | Host starts and shuts down cleanly without a capture; then `GetEventListMultiColumnRequest` matches the P1 CSV exactly | Partly (host start needs none) |

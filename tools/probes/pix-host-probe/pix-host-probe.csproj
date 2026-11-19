@@ -3,6 +3,10 @@
     P2 probe: hosts the installed PIX (headless) in-process and exercises the
     Microsoft.PIX.Automation surface. PIX assemblies are referenced from the
     install directory and never copied or redistributed.
+
+    Pinned to PIX 2505.30 and removed from PixCli.slnx: PIX 2610.28 no longer ships
+    Microsoft.PIX.Automation.dll and targets net10.0. Kept as the record of the 2505.30
+    findings (survey "L2 host"); the 2610.28 L2 path starts from the official PIX API instead.
   -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>

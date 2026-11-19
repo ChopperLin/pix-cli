@@ -15,6 +15,7 @@ public static class OperationCatalog
         new DoctorOperation(),
         new VersionOperation(),
         new CaptureInfoOperation(),
+        new CaptureUpgradeOperation(),
         new GpuEventsOperation(),
         new GpuScreenshotOperation(),
         new GpuExportTargetOperation(),

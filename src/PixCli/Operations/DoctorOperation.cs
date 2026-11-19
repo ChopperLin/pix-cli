@@ -98,14 +98,8 @@ internal sealed class DoctorOperation : IOperation
             checks.Add(Check("pixtool.commands", "fail", "pixtool.exe not found in the selected install.", null));
         }
 
-        // 4. Runtime for the L2 in-process PIX host (PIX itself targets net8.0 + WindowsDesktop).
-        string desktopRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "shared", "Microsoft.WindowsDesktop.App");
-        var desktop8 = Directory.Exists(desktopRoot)
-            ? Directory.GetDirectories(desktopRoot, "8.*").Select(Path.GetFileName).OrderBy(v => v, StringComparer.Ordinal).ToList()
-            : new List<string?>();
-        checks.Add(Check("runtime.windowsDesktop8", desktop8.Count > 0 ? "pass" : "warn",
-            desktop8.Count > 0 ? null : "Microsoft.WindowsDesktop.App 8.x not found; the L2 PIX host will not start.",
-            new JsonObject { ["versions"] = new JsonArray(desktop8.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray()) }));
+        // 4. Runtime for an in-process PIX host: whatever WindowsDesktop major PIX's own WinPix.exe targets.
+        checks.Add(DesktopRuntimeCheck(install?.InstallDir));
 
         // 5. Workspace writable.
         try
@@ -141,4 +135,40 @@ internal sealed class DoctorOperation : IOperation
         ["problem"] = problem,
         ["facts"] = facts,
     };
+
+    private static JsonObject DesktopRuntimeCheck(string? installDir)
+    {
+        string? required = null;
+        string? configPath = installDir == null ? null : Path.Combine(installDir, "WinPix.runtimeconfig.json");
+        try
+        {
+            if (configPath != null && File.Exists(configPath))
+            {
+                var frameworks = JsonNode.Parse(File.ReadAllText(configPath))?["runtimeOptions"]?["frameworks"]?.AsArray();
+                required = frameworks?.FirstOrDefault(f => f?["name"]?.GetValue<string>() == "Microsoft.WindowsDesktop.App")?["version"]?.GetValue<string>();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidOperationException)
+        {
+            required = null;
+        }
+
+        string desktopRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "dotnet", "shared", "Microsoft.WindowsDesktop.App");
+        var installed = Directory.Exists(desktopRoot)
+            ? Directory.GetDirectories(desktopRoot).Select(Path.GetFileName).OrderBy(v => v, StringComparer.Ordinal).ToList()
+            : new List<string?>();
+        string? major = required?.Split('.')[0];
+        var matching = major == null ? new List<string?>() : installed.Where(v => v != null && v.StartsWith(major + ".", StringComparison.Ordinal)).ToList();
+        var facts = new JsonObject
+        {
+            ["source"] = configPath,
+            ["requiredByPix"] = required,
+            ["installed"] = new JsonArray(installed.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray()),
+        };
+        if (required == null)
+            return Check("runtime.pixDesktop", "warn", "Could not read the WindowsDesktop runtime PIX targets from WinPix.runtimeconfig.json.", facts);
+        return matching.Count > 0
+            ? Check("runtime.pixDesktop", "pass", null, facts)
+            : Check("runtime.pixDesktop", "warn", $"Microsoft.WindowsDesktop.App {major}.x (required by this PIX build) not found; an in-process PIX host will not start.", facts);
+    }
 }

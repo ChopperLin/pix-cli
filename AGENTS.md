@@ -4,14 +4,14 @@ pix-cli retrieves facts from PIX on Windows captures for Agents, aiming for pari
 PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability-matrix.md) and
 [roadmap](docs/roadmap.md).
 
-1. **Reuse before probing.** If `pixtool.exe` or the timing-capture SQLite path exposes a fact,
-   wrap it; do not re-implement it through internal requests. Internal (L2) atoms cover only
-   what those official paths lack.
+1. **Reuse before probing.** If `pixtool.exe`, the timing-capture SQLite path or the official
+   PIX API SDK (`pixapi.dll` / `PixApiCsExt.dll`, 2610.28+) exposes a fact, wrap it; do not
+   re-implement it through internal requests. Internal (L2) atoms cover only what those lack.
 2. **Sources are labelled.** Every result names its source tier (pixtool / timing SQLite /
-   Automation / L2 internal request), the exact PIX build, and whether the path is official,
+   PIX API / PIX API experimental / L2 internal request), the exact PIX build, and whether the path is official,
    officially described but unsupported, or unsupported/version-pinned.
-3. **Exact builds only.** Admitted host: PIX 2505.30 (`WinPIX_release_2505.30001`). No version
-   wildcards. A new PIX build gets a new host row only after the real-fixture suite passes.
+3. **Exact builds only.** Admitted host: PIX 2610.28 (`WinPIX_release_2610.28001`). No version
+   wildcards. 2505.30 was retired on 2026-11-19 (replaced by the installer, no longer testable). A new PIX build gets a new host row only after the real-fixture suite passes.
    Unknown builds fail closed.
 4. **Facts flow downward:** Agent Skill → deterministic wrapper → atom → source adapter.
    Diagnosis, causality and recommendations stay in the Skill. Wrappers only resolve, page,
@@ -37,13 +37,15 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     `.local/` or a caller-provided directory.
 12. **Never touch the caller's capture.** Work on a run-local copy when a tool may write next to
     the input. Effectful operations (acquisition, artifact export, edits) are labelled as such.
-13. **L2 host invariants** (proven on 2505.30, see survey): start `PIXApp` headless yourself, never
+13. **L2 host invariants** (proven on 2505.30, see survey; `Microsoft.PIX.Automation` no longer
+    ships in 2610.28, so these are history until a 2610.28 L2 host exists): start `PIXApp` headless yourself, never
     Automation's own hosted path; detach `LayoutManager` from `ActiveDocumentChanged`; preflight
     every capture with `CaptureDocumentIdentity` before Automation `Open` (its error path
     deadlocks); reserve real stdout and redirect `Console.Out` before PIX starts; never start the
     host with exactly one command-line argument; bound every dispatcher call with a timeout.
     **PIX deletes a capture opened through Automation when it closes** (it is treated as an
-    untitled new capture): hand PIX only a run-local copy, never the caller's file.
+    untitled new capture): hand PIX only a run-local copy, never the caller's file. This copy
+    rule holds for every path and build: 2610.28 migration and timing `ResolveSymbols` also write.
     pixtool command lines are built with `PixtoolCommandLine` (quoted `--opt="value"` form).
 14. **Decompiled PIX code stays out of the repo.** Decompile only into a scratch or `.local/`
     directory; commit findings and our own code, never PIX source or binaries.

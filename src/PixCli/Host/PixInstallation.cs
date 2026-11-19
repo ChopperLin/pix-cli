@@ -6,30 +6,39 @@ using PixCli.Contracts;
 
 namespace PixCli.Host;
 
-/// <summary>One exact admitted PIX build. No wildcards: a new build needs a new row after fixture closure.</summary>
-public sealed record AdmittedHost(string InstallVersion, string FileVersion, string BuildTag, string Profile);
+/// <summary>
+/// One exact admitted PIX build. No wildcards: a new build needs a new row after fixture closure.
+/// <paramref name="RequiredFiles"/> must all be present and carry exactly this version.
+/// </summary>
+public sealed record AdmittedHost(string InstallVersion, string FileVersion, string BuildTag, string Profile,
+                                  IReadOnlyList<string> RequiredFiles);
 
 public static class AdmittedHosts
 {
+    // 2505.30 was admitted on 2026-11-19 and retired the same day: it cannot open the user's
+    // format-3 game captures, its installer was replaced by 2610.28, and it can no longer be tested here.
     public static readonly IReadOnlyList<AdmittedHost> All = new[]
     {
         new AdmittedHost(
-            InstallVersion: "2505.30",
-            FileVersion: "1.0.2505.30001",
-            BuildTag: "WinPIX_release_2505.30001",
-            Profile: "pix-2505.30"),
+            InstallVersion: "2610.28",
+            FileVersion: "1.0.2610.28001",
+            BuildTag: "WinPIX_release_2610.28001",
+            Profile: "pix-2610.28",
+            RequiredFiles: new[]
+            {
+                "pixtool.exe",
+                "WinPixEngineHost.exe",
+                "Microsoft.PIX.UI.dll",
+                "Microsoft.PIX.Core.dll",
+                "pixstorage.dll",
+                "pixapi.dll",
+                "PixApiCsExt.dll",
+            }),
     };
 
-    /// <summary>Files whose versions must all equal the admitted row.</summary>
-    public static readonly IReadOnlyList<string> RequiredFiles = new[]
-    {
-        "pixtool.exe",
-        "WinPixEngineHost.exe",
-        "Microsoft.PIX.UI.dll",
-        "Microsoft.PIX.Core.dll",
-        "Microsoft.PIX.Automation.dll",
-        "pixstorage.dll",
-    };
+    /// <summary>Every file any admitted row checks; doctor reports the identity of each.</summary>
+    public static IReadOnlyList<string> InspectedFiles { get; } =
+        All.SelectMany(h => h.RequiredFiles).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     public static AdmittedHost? Match(string fileVersion, string? buildTag) =>
         All.FirstOrDefault(h => string.Equals(h.FileVersion, fileVersion, StringComparison.Ordinal)
@@ -60,16 +69,25 @@ public sealed class PixInstallation
     public PixFileIdentity? File(string name) =>
         Files.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>The admitted row if every required file is present and carries that exact version.</summary>
-    public AdmittedHost? Admission
+    /// <summary>The admitted row whose exact version pixtool.exe carries, before checking the other files.</summary>
+    public AdmittedHost? Candidate
     {
         get
         {
             var pixtool = File("pixtool.exe");
             if (pixtool is not { Present: true, FileVersion: not null }) return null;
-            var host = AdmittedHosts.Match(pixtool.FileVersion, pixtool.BuildTag);
+            return AdmittedHosts.Match(pixtool.FileVersion, pixtool.BuildTag);
+        }
+    }
+
+    /// <summary>The admitted row if every one of its required files is present and carries that exact version.</summary>
+    public AdmittedHost? Admission
+    {
+        get
+        {
+            var host = Candidate;
             if (host == null) return null;
-            bool allMatch = AdmittedHosts.RequiredFiles.All(n =>
+            bool allMatch = host.RequiredFiles.All(n =>
             {
                 var f = File(n);
                 return f is { Present: true } && f.FileVersion == host.FileVersion && f.BuildTag == host.BuildTag;
@@ -109,7 +127,7 @@ public sealed class PixInstallation
 
     public static PixInstallation Inspect(string installDir, string? installVersion, string discovery)
     {
-        var files = AdmittedHosts.RequiredFiles.Select(name =>
+        var files = AdmittedHosts.InspectedFiles.Select(name =>
         {
             string path = Path.Combine(installDir, name);
             if (!System.IO.File.Exists(path)) return new PixFileIdentity(name, false, null, null);
@@ -186,7 +204,9 @@ public static class PixLocator
         var install = Resolve(explicitDir);
         if (install.Admission != null) return install;
 
-        var missing = install.Files.Where(f => !f.Present).Select(f => f.Name).ToList();
+        var required = install.Candidate?.RequiredFiles ?? AdmittedHosts.InspectedFiles;
+        var missing = install.Files.Where(f => !f.Present && required.Contains(f.Name, StringComparer.OrdinalIgnoreCase))
+                                   .Select(f => f.Name).ToList();
         if (missing.Count > 0)
         {
             throw new PixCliException(ErrorCodes.HostIncomplete,

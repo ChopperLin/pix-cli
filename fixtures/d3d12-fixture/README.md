@@ -15,15 +15,20 @@ cmake --build .local/build/d3d12-fixture --config Release
 
 pixtool parses its own command line: values with `=` or a leading `--` must be quoted as
 `--opt="value"`, so the app also reads `FIXTURE_FRAMES` / `FIXTURE_SECONDS` from the environment.
+PowerShell 7 rewrites `--setenv="A=B"` before pixtool sees it, so pass the whole command line as
+one raw string:
 
 ```powershell
-$px = "C:\Program Files\Microsoft PIX\2505.30\pixtool.exe"
+$px = "C:\Program Files\Microsoft PIX\2610.28\pixtool.exe"
 $exe = ".\.local\build\d3d12-fixture\Release\d3d12-fixture.exe"
-# GPU capture (~21 KB, ~1.5 s)
-& $px launch $exe --setenv="FIXTURE_SECONDS=40" take-capture --frames=1 save-capture .\.local\fixtures\fixture-gpu.wpix
-# Timing capture (~17 MB, ~7 s)
-& $px launch $exe --timing --setenv="FIXTURE_SECONDS=15" take-new-timing-capture .\.local\fixtures\fixture-timing.wpix --duration=3000
+# GPU capture (2610.28: ~329 KB, ~4 s)
+Start-Process $px -NoNewWindow -Wait -ArgumentList "launch $exe --setenv=`"FIXTURE_SECONDS=40`" take-capture --frames=1 save-capture .\.local\fixtures\fixture-gpu.wpix"
+# Timing capture (2610.28: ~8 MB, ~6 s)
+Start-Process $px -NoNewWindow -Wait -ArgumentList "launch $exe --timing --setenv=`"FIXTURE_SECONDS=15`" take-new-timing-capture .\.local\fixtures\fixture-timing.wpix --duration=3000"
 ```
+
+The 2505.30 captures of the same app are kept under `.local/fixtures/pix-2505.30/`; the suite
+migrates the GPU one with `capture.upgrade` and checks that it yields the same 34 events.
 
 ## Oracle
 

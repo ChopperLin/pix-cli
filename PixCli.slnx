@@ -5,7 +5,4 @@
   <Folder Name="/tests/">
     <Project Path="tests/PixCli.Tests/PixCli.Tests.csproj" />
   </Folder>
-  <Folder Name="/tools/probes/">
-    <Project Path="tools/probes/pix-host-probe/pix-host-probe.csproj" />
-  </Folder>
 </Solution>

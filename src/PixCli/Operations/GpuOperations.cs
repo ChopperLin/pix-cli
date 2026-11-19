@@ -236,6 +236,57 @@ internal sealed class GpuExportTargetOperation : IOperation
     }
 }
 
+/// <summary>
+/// Migrates an older-format GPU capture into a new file (pixtool upgrade-gpu-capture). pixtool works
+/// on a run-local copy and writes only to --out; the caller's capture is never touched.
+/// </summary>
+internal sealed class CaptureUpgradeOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "capture.upgrade",
+        "Migrate an older-format GPU capture to the admitted PIX's format, writing a new file. Effectful: creates --out.",
+        "atom", "writesLocalArtifacts", "pixtool",
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("out", "path", true, "New .wpix to write. Must not exist; its directory must exist."),
+            GpuPixtool.Timeout,
+        },
+        new[] { "G0.8 (migration)" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        string outArg = context.Args.Get("out") ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--out is required.",
+            PixCliException.RecoveryAction("describe_operation", "Run `pix-cli describe capture.upgrade`."));
+        string outPath = Path.GetFullPath(outArg);
+        string? input = context.Args.Get("capture");
+        if (input != null && string.Equals(Path.GetFullPath(input), outPath, StringComparison.OrdinalIgnoreCase))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--out must differ from --capture; the input is never overwritten.");
+        if (File.Exists(outPath))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--out already exists: {outPath}",
+                PixCliException.RecoveryAction("choose_new_out", "Pass a path that does not exist yet."));
+        if (!Directory.Exists(Path.GetDirectoryName(outPath)))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"Directory of --out does not exist: {Path.GetDirectoryName(outPath)}");
+
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var before = run.Capture.Container;
+        var cmd = new PixtoolCommandLine().Command("upgrade-gpu-capture").Positional(run.CopyPath).Option("dest", outPath);
+        var inv = run.Runner.RunChecked("upgrade-gpu-capture", cmd, run.Timeout);
+        if (!File.Exists(outPath))
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, "pixtool reported success but wrote no upgraded capture.", null, new JsonObject { ["invocation"] = inv.ToJson() });
+        var upgraded = CaptureFile.Identify(outPath);
+        if (upgraded.Kind != CaptureKind.GpuCapture)
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, $"Upgraded file is a {CaptureFile.KindName(upgraded.Kind)}, not a GPU capture.");
+        return new JsonObject
+        {
+            ["input"] = run.Capture.ToKey(),
+            ["output"] = upgraded.ToKey(),
+            ["changedLayout"] = before?.Layout != upgraded.Container?.Layout,
+            ["next"] = "Use the output path with gpu.* operations.",
+        };
+    }
+}
+
 /// <summary>Capture identity without starting PIX.</summary>
 internal sealed class CaptureInfoOperation : IOperation
 {

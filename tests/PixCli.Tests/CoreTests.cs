@@ -74,10 +74,12 @@ public class AdmissionTests
     [Fact]
     public void MatchesOnlyExactBuild()
     {
-        Assert.NotNull(AdmittedHosts.Match("1.0.2505.30001", "WinPIX_release_2505.30001"));
-        Assert.Null(AdmittedHosts.Match("1.0.2505.30002", "WinPIX_release_2505.30001"));
-        Assert.Null(AdmittedHosts.Match("1.0.2505.30001", "WinPIX_preview_2505.30001"));
-        Assert.Null(AdmittedHosts.Match("1.0.2505.3000", "WinPIX_release_2505.30001"));
+        Assert.NotNull(AdmittedHosts.Match("1.0.2610.28001", "WinPIX_release_2610.28001"));
+        Assert.Null(AdmittedHosts.Match("1.0.2610.28002", "WinPIX_release_2610.28001"));
+        Assert.Null(AdmittedHosts.Match("1.0.2610.28001", "WinPIX_preview_2610.28001"));
+        Assert.Null(AdmittedHosts.Match("1.0.2610.2800", "WinPIX_release_2610.28001"));
+        // Retired build: no longer admitted.
+        Assert.Null(AdmittedHosts.Match("1.0.2505.30001", "WinPIX_release_2505.30001"));
     }
 
     [Fact]
@@ -86,7 +88,7 @@ public class AdmissionTests
         string dir = Directory.CreateTempSubdirectory("pix-cli-test-").FullName;
         try
         {
-            var install = PixInstallation.Inspect(dir, "2505.30", "test");
+            var install = PixInstallation.Inspect(dir, "2610.28", "test");
             Assert.Null(install.Admission);
             Assert.All(install.Files, f => Assert.False(f.Present));
         }

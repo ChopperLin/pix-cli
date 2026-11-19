@@ -4,8 +4,10 @@ Agent-facing fact retrieval CLI for PIX on Windows captures. The goal is parity 
 GUI shows, delivered as semantic atoms with one versioned JSON result per call.
 
 Data paths, cheapest first: documented `pixtool.exe`, timing-capture SQLite (`PixStorage.dll`),
-then PIX's own managed request types hosted headless in a separate process (unsupported,
-exact-build pinned). Admitted host: PIX on Windows **2505.30** (`WinPIX_release_2505.30001`) only.
+the official PIX API SDK (2610.28+), then PIX's own managed request types hosted headless in a
+separate process (unsupported, exact-build pinned). Admitted host: PIX on Windows **2610.28**
+(`WinPIX_release_2610.28001`) only. GPU captures from older PIX builds must first be migrated
+with `capture.upgrade`.
 
 ```powershell
 dotnet build .\PixCli.slnx -c Release
@@ -18,7 +20,8 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | Operation | Source | What it returns |
 |---|---|---|
 | `capabilities`, `describe`, `doctor`, `version` | cli | directory, contracts, environment checks, build identity |
-| `capture.info` | cli | capture identity: path, size, SHA-256, container kind |
+| `capture.info` | cli | capture identity: path, size, SHA-256, container kind and (empirical) GPU header layout |
+| `capture.upgrade` | pixtool | migrate an older GPU capture into a new file (`--out`); never modifies the input |
 | `gpu.events` | pixtool | event tree (index, parent, name, Global ID, depth), filters, paging, optional counters |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
