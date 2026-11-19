@@ -11,3 +11,6 @@ obj/
 # User-supplied captures and archives (multi-GB): never commit
 files/
 *.7z
+
+# Agent worktrees (local only)
+.claude/worktrees/
