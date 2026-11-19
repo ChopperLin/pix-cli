@@ -22,6 +22,8 @@ public static class ErrorCodes
     public const string CaptureNewerThanHost = "capture.newer_than_host";
     public const string CaptureNeedsMigration = "capture.needs_migration";
     public const string ReplayDeviceRemoved = "replay.device_removed";
+    public const string ReplayIncompatibleDevice = "replay.incompatible_device";
+    public const string ReplayFailed = "replay.failed";
     public const string CaptureInvalid = "capture.invalid";
     public const string QueueNotFound = "queue.not_found";
     public const string QueueUnsupported = "queue.unsupported_by_adapter";

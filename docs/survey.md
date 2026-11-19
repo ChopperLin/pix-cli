@@ -293,3 +293,27 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   static sampler (point, clamp), SRV/RTV/DSV/VBV resources and registers all match the oracle.
   DLSSRR-OFF draw 347: PSO `CTT3/VolCloud/Nubis2Cloud`, 7 root parameters, 13 bound views, ~8 s
   end to end (copy + hash dominate).
+
+## Replay environment (2026-11-19)
+
+- Analysis machine: RTX 5080. With driver 610.88 the DLSSRR-OFF replay failed with
+  `DXGI_ERROR_DEVICE_REMOVED`; after updating to **617.42** (the capture's driver) pixtool's
+  `save-resource` on draw 347 succeeds (~49 s, 256×256 RGBA16 cloud shadow map).
+- PIX API analysis: `Connect(PIX_CONNECTION_DESC.CreateLocal(...))` → `GetAdapters` →
+  `StartAnalysis(PIX_ANALYSIS_PARAMS, IPixGpuCaptureAnalysisNotifications, null)`. A managed class
+  implementing the notifications interface works as the callback sink.
+- PIX's own compatibility verdict arrives through `OnIncompatibleDevice` and makes `StartAnalysis`
+  fail (`0x8ABC006F`) unless `PIX_ANALYSIS_FLAG_IGNORE_INCOMPATIBILITIES` is set. Observed messages:
+  - driver differs: "This capture was created using different drivers (version 32.00.0016.1088). The
+    analysis device's drivers (version 32.00.0016.1742) may be incompatible." (fixture taken on 610.88)
+  - GPU differs: "This capture was created on a different GPU (NVIDIA GeForce RTX 5070 Ti, driver
+    version 32.00.0016.1742). The analysis device's GPU (NVIDIA GeForce RTX 5080, …) may be
+    incompatible." (DLSSRR-OFF; replay then works with the ignore flag, analysis start 13 s)
+  - pixtool does not enforce this check (it replays anyway).
+- `CollectTiming` fails with `0x8ABC0076` on this machine; the user is not in "Performance Log
+  Users" and pixtool reports E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS "to collect timing data".
+  The numeric mapping is unconfirmed until the permission is granted.
+- The order of `E_PIX_*` names in `pixapi.dll` does not match their HRESULT values (0x8ABC006F =
+  incompatible device is not entry 0x6F), so codes are never mapped by table position.
+- Fixture re-captured on 617.42; the 610.88 captures are kept under `.local/fixtures/drv-610.88/` as
+  the "different driver" oracle for `gpu.replay-check`.

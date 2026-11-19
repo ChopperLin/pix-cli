@@ -20,6 +20,8 @@ public static class OperationCatalog
         new GpuEventsOperation(),
         new GpuEventOperation(),
         new GpuStateOperation(),
+        new GpuReplayCheckOperation(),
+        new GpuTimingOperation(),
         new GpuResourcesOperation(),
         new GpuObjectsOperation(),
         new GpuScreenshotOperation(),

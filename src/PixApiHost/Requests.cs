@@ -40,6 +40,8 @@ internal static class Requests
             "gpu.resources" => Resources(doc),
             "gpu.api-objects" => ApiObjects(doc),
             "gpu.program-state" => ProgramStateRequest(doc, request),
+            "gpu.replay-check" => ReplayCheck(doc, request),
+            "gpu.timing" => Timing(doc, request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
@@ -173,6 +175,66 @@ internal static class Requests
             list.Add(o);
         }
         return new JsonObject { ["count"] = n, ["resources"] = list };
+    }
+
+    /// <summary>Starts and stops one analysis (replay) and reports PIX's own verdict and timings.</summary>
+    private static JsonObject ReplayCheck(IPixGpuCaptureDocument doc, JsonObject request)
+    {
+        using var session = AnalysisSession.Start(doc, request);
+        var report = (JsonObject)session.Report.DeepClone();
+        report["started"] = true;
+        report["notifications"] = session.Sink.ToJson();
+        return report;
+    }
+
+    /// <summary>
+    /// G5.1: per-event GPU timing of one queue from a replay (CollectTiming). Only events with
+    /// timing data are listed; PIX_EVENT_TIMING_NONE fields become null.
+    /// </summary>
+    private static JsonObject Timing(IPixGpuCaptureDocument doc, JsonObject request)
+    {
+        uint? queueId = request["queueId"]?.GetValue<uint>();
+        var all = Queues(doc);
+        var queue = queueId == null
+            ? all.FirstOrDefault(q => q.GetType() != PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
+            : all.FirstOrDefault(q => q.GetId() == queueId);
+        if (queue == null) throw new HostException("queue.not_found", $"No queue with id {queueId}.");
+        if (queue.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
+            throw new HostException("queue.unsupported", "GPU timing is not available for the CPU timeline queue.");
+
+        using var session = AnalysisSession.Start(doc, request);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var timing = Microsoft.PIX.Extension.GpuCapture.Analysis.PixApiExtensionsGpuCaptureAnalysis.CollectTiming<IPixGpuCaptureTiming>(
+            session.Analysis, request["collectAdditionalDataSources"]?.GetValue<bool>() ?? false);
+        long collectMs = sw.ElapsedMilliseconds;
+
+        const ulong NoTiming = ulong.MaxValue; // PIX_EVENT_TIMING_NONE
+        static JsonNode? T(ulong v) => v == NoTiming ? null : JsonValue.Create(v);
+        ulong count = Microsoft.PIX.Extension.GpuCapture.Analysis.Timing.PixApiExtensionsGpuCaptureTiming.GetQueueDataCount(timing, queue);
+        var events = new JsonArray();
+        for (ulong i = 0; i < count; i++)
+        {
+            var t = Microsoft.PIX.Extension.GpuCapture.Analysis.Timing.PixApiExtensionsGpuCaptureTiming.GetQueueData(timing, queue, i);
+            if (t.TopStart == NoTiming && t.TopDuration == NoTiming && t.EopStart == NoTiming && t.EopDuration == NoTiming) continue;
+            events.Add(new JsonObject
+            {
+                ["index"] = i,
+                ["topStart"] = T(t.TopStart),
+                ["topDuration"] = T(t.TopDuration),
+                ["eopStart"] = T(t.EopStart),
+                ["eopDuration"] = T(t.EopDuration),
+            });
+        }
+        var report = (JsonObject)session.Report.DeepClone();
+        report["notifications"] = session.Sink.ToJson();
+        return new JsonObject
+        {
+            ["queue"] = new JsonObject { ["id"] = queue.GetId(), ["name"] = Str(queue.GetName()), ["type"] = QueueType(queue), ["eventCount"] = queue.GetEventCount() },
+            ["queueDataCount"] = count,
+            ["collectTimingMs"] = collectMs,
+            ["events"] = events,
+            ["analysis"] = report,
+        };
     }
 
     private static JsonObject ProgramStateRequest(IPixGpuCaptureDocument doc, JsonObject request)

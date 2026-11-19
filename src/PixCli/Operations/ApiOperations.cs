@@ -367,3 +367,140 @@ internal sealed class GpuStateOperation : IOperation
         return result;
     }
 }
+
+/// <summary>
+/// Replay preflight (G0.8 environment): starts and stops one PIX analysis on this machine and
+/// reports PIX's own compatibility verdict, adapters, timings and status. Effectful only in
+/// that it runs a replay; it writes nothing but run-directory files.
+/// </summary>
+internal sealed class GpuReplayCheckOperation : IOperation
+{
+    public static readonly ParameterSpec Flags = new("analysis-flags", "list", false,
+        "PIX analysis flags: ignore-incompatibilities, disable-gpu-plugins, recreate-at-gpuva, replay-argument-buffers, single-command-queue, disable-app-driver-state, debug-layer.");
+    public static readonly ParameterSpec AdapterId = new("adapter-id", "int", false, "PIX adapter id (from gpu.replay-check adapters). Default: PIX's default adapter.");
+
+    public OperationSpec Spec { get; } = new(
+        "gpu.replay-check",
+        "Can this machine replay the capture? Starts one PIX analysis and reports PIX's incompatibility verdict, capture vs analysis device and driver, adapters and timings.",
+        "atom", "launchesProcesses", GpuApi.Source,
+        new[] { GpuPixtool.Capture, Flags, AdapterId, GpuPixtool.Timeout },
+        new[] { "G0.8 (replay environment)" });
+
+    public static JsonObject AnalysisRequest(OperationContext context, string op)
+    {
+        var request = new JsonObject { ["op"] = op };
+        var flags = GpuPixtool.SplitList(context.Args.Get("analysis-flags")).ToList();
+        if (flags.Count > 0) request["flags"] = new JsonArray(flags.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray());
+        if (context.Args.Get("adapter-id") is { } a)
+            request["adapterId"] = ulong.TryParse(a, out ulong id) ? id : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--adapter-id must be an integer, got '{a}'.");
+        return request;
+    }
+
+    /// <summary>Capture-time device and driver (static), for side-by-side reporting with the analysis machine.</summary>
+    public static JsonObject CaptureEnvironment(OperationContext context, GpuPixtool.Run run)
+    {
+        var doc = GpuApi.Request(context, run, "document", new JsonObject { ["op"] = "gpu.document" });
+        string? Pair(string n) => doc["fileInfo"]!.AsArray().FirstOrDefault(p => p!["name"]?.GetValue<string>() == n)?["value"]?.GetValue<string>();
+        return new JsonObject
+        {
+            ["device"] = doc["captureDevice"]?.DeepClone(),
+            ["driverVersion"] = Pair("Driver Version"),
+            ["writtenByPix"] = Pair("PIX Version"),
+        };
+    }
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        var request = AnalysisRequest(context, "gpu.replay-check");
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var capture = CaptureEnvironment(context, run);
+        context.Provenance["captureEnvironment"] = capture.DeepClone();
+        JsonObject data;
+        try
+        {
+            data = GpuApi.Request(context, run, "replay-check", request);
+        }
+        catch (PixCliException ex) when (ex.Code is ErrorCodes.ReplayIncompatibleDevice or ErrorCodes.ReplayDeviceRemoved or ErrorCodes.ReplayFailed)
+        {
+            // A failed preflight is still a complete answer: report it as data with the verdict.
+            var hostError = ex.Details?["hostError"]?["details"]?.DeepClone() as JsonObject ?? new JsonObject();
+            return new JsonObject
+            {
+                ["replayable"] = false,
+                ["verdict"] = ex.Code,
+                ["message"] = ex.Message,
+                ["captureEnvironment"] = capture,
+                ["analysis"] = hostError,
+                ["recovery"] = ex.Code == ErrorCodes.ReplayIncompatibleDevice
+                    ? "PIX judged the analysis device incompatible (see analysis.notifications.incompatibleDevice). Replay on the capture's GPU/driver, or retry with --analysis-flags ignore-incompatibilities at your own risk."
+                    : "Replay failed on this machine; compare captureEnvironment with the analysis adapters.",
+            };
+        }
+        return new JsonObject
+        {
+            ["replayable"] = true,
+            ["verdict"] = "ok",
+            ["captureEnvironment"] = capture,
+            ["analysis"] = data,
+        };
+    }
+}
+
+/// <summary>G5.1: per-event GPU timing from a PIX API replay, joined with event identity.</summary>
+internal sealed class GpuTimingOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.timing",
+        "Per-event GPU timing of one queue from a replay (top-of-pipe and end-of-pipe start/duration), joined with index, name and Global ID. Paged.",
+        "atom", "launchesProcesses", GpuApi.Source,
+        new[]
+        {
+            GpuPixtool.Capture,
+            GpuApi.QueueId,
+            new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items."),
+            new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
+            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.AdapterId,
+            Page.CursorParameter,
+            Page.LimitParameter,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G5.1" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        var page = Page.From(context);
+        uint? queueId = GpuApi.ParseQueueId(context);
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var (queue, events) = GpuApi.LoadEvents(context, run, queueId);
+
+        var request = GpuReplayCheckOperation.AnalysisRequest(context, "gpu.timing");
+        request["queueId"] = queue["id"]!.GetValue<uint>();
+        var data = GpuApi.Request(context, run, "timing", request);
+        if (data["queue"]!["eventCount"]!.GetValue<int>() != events.Count)
+            throw new PixCliException(ErrorCodes.Internal, "Timing queue event count differs from the event list.");
+
+        IEnumerable<(GpuEvent Ev, JsonNode T)> rows = data["events"]!.AsArray().Select(t => (events[t!["index"]!.GetValue<int>()], t!));
+        if (context.Args.Get("has-global-id") is { } hg)
+        {
+            bool want = bool.TryParse(hg, out bool b) ? b : throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--has-global-id must be true or false.");
+            rows = rows.Where(r => r.Ev.GlobalId.HasValue == want);
+        }
+        if (context.Args.Get("name-contains") is { } nc)
+            rows = rows.Where(r => r.Ev.Name.Contains(nc, StringComparison.OrdinalIgnoreCase));
+        var list = rows.ToList();
+        var result = page.Apply(list, r =>
+        {
+            var o = r.Ev.ToJson(includePath: context.Detail);
+            foreach (var k in new[] { "topStart", "topDuration", "eopStart", "eopDuration" }) o[k] = r.T[k]?.DeepClone();
+            return o;
+        }, "events");
+        result["queue"] = queue.DeepClone();
+        result["eventsWithTiming"] = data["events"]!.AsArray().Count;
+        result["units"] = "undocumented by the PIX API (PIX_EVENT_TIMING); see survey for the observed unit";
+        result["analysis"] = data["analysis"]?.DeepClone();
+        return result;
+    }
+}

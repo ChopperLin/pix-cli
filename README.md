@@ -26,6 +26,8 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` |
 | `gpu.event` | PIX API | one event by index or Global ID: marker path and typed API call parameters |
 | `gpu.state` | PIX API | pipeline state at a draw/dispatch: PSO description, root signature, shaders, bound views with registers and resources |
+| `gpu.replay-check` | PIX API | can this machine replay the capture: PIX's incompatibility verdict, capture vs analysis GPU/driver, adapters, start time |
+| `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission) |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |

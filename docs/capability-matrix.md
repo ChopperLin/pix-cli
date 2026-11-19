@@ -116,7 +116,7 @@ GPU/driver (see survey).
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
 | G3.1 | Resources table | Resource inventory and descriptions (format, dims, flags, heap) | API | `GetD3D12Resources` → `IPixD3D12Resource` (desc, clear value, heap info) | G1.3 | verified (`gpu.resources`: fixture oracle; game 91,156 resources) |
-| G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`) |
+| G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`; fixture, and DLSSRR-OFF draw 347 on driver 617.42) |
 | G3.3 | Resource view (texture) | Any texture subresource at an event | API | `GetTextureBytesFromResource(res, event, {Subresource, Sample, BeforeEvent})`; `E_NOTIMPL` for some formats | G3.1, G1.1 | probe-lead |
 | G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | probe-lead |
 | G3.5 | Resource history | Read/write events per resource | API (partial) | `IPixD3D12Resource::GetViews` → `GetBindings` → `GetEvent`; `IPixApiParameterResourceBinding` | G3.1, G1.1 | probe-lead |
@@ -138,7 +138,7 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G5.1 | Timeline (GPU capture) | Per-queue execution intervals and overlap | API | `CollectTiming` → `IPixGpuCaptureTiming::GetQueueData/GetEventData` | G1.1 | probe-lead |
+| G5.1 | Timeline (GPU capture) | Per-queue execution intervals and overlap | API | `CollectTiming` → `IPixGpuCaptureTiming::GetQueueData/GetEventData` | G1.1 | fixture-ready (`gpu.timing`; `CollectTiming` returns 0x8ABC0076 on this machine, likely missing performance-logging permission, unconfirmed) |
 | G5.2 | Occupancy | Occupancy per stage; `collect-occupancy` writes no output | API | `GetOccupancy` → `CollectOccupancy` → `GetPoints/GetEventPoints` | G5.1 | probe-lead |
 | G5.3 | High frequency counters | Time-series counters | P / API | `save-high-frequency-counters`; `GetHighFrequencyCounters` → `CollectCounterData` | G0.2 | probe-lead |
 | G5.4 | Vendor deep analysis | Vendor-plugin analysis blocks | API (partial) | `IPixGpuCaptureDrPix` experiments (`PIX_EXPERIMENT_SOURCE_GPU_PLUGIN`) | G1.1 | probe-lead |

@@ -83,7 +83,7 @@ public sealed class ApiHostRunner
             throw new PixCliException(ErrorCodes.ApiHostFailed, $"Unexpected host response schema '{response["schema"]}'.", null, details);
         invocation["pixApi"] = response["pixApi"]?.DeepClone();
         if (response["ok"]?.GetValue<bool>() == true)
-            return new Result(response["data"]!.AsObject(), invocation);
+            return new Result(response["data"]!.DeepClone().AsObject(), invocation);
 
         var error = response["error"]!.AsObject();
         details["hostError"] = error.DeepClone();
@@ -98,6 +98,11 @@ public sealed class ApiHostRunner
             "queue.not_found" => new PixCliException(ErrorCodes.QueueNotFound, message,
                 PixCliException.RecoveryAction("list_queues", "Run gpu.info to list queue ids."), details),
             "queue.unsupported" => new PixCliException(ErrorCodes.QueueUnsupported, message, null, details),
+            "replay.incompatible_device" => new PixCliException(ErrorCodes.ReplayIncompatibleDevice, message,
+                PixCliException.RecoveryAction("check_replay", "Run gpu.replay-check for PIX's verdict, or pass --analysis-flags ignore-incompatibilities."), details),
+            "replay.device_removed" => new PixCliException(ErrorCodes.ReplayDeviceRemoved, message,
+                PixCliException.RecoveryAction("replay_on_matching_gpu", "Run gpu.replay-check; replay on the capture's GPU/driver."), details),
+            "replay.failed" => new PixCliException(ErrorCodes.ReplayFailed, message, null, details),
             "event.name_mismatch" => new PixCliException(ErrorCodes.EventNameMismatch, message, null, details),
             "event.not_found" => new PixCliException(ErrorCodes.EventNotFound, message, null, details),
             "state.unavailable" => new PixCliException(ErrorCodes.StateUnavailable, message,

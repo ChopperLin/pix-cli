@@ -193,6 +193,27 @@ public class ApiFixtureOracleTests
     }
 
     [Fact]
+    public void ReplayCheckReportsPixVerdict()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var ok = Run("gpu.replay-check", "--capture", capture, "--workspace", ws);
+        // The fixture is re-captured on this machine, so PIX should accept it as is; on another
+        // GPU/driver the verdict is replay.incompatible_device, which is equally a valid answer.
+        Assert.Contains(ok["verdict"]!.GetValue<string>(), new[] { "ok", ErrorCodes.ReplayIncompatibleDevice });
+        Assert.NotNull(ok["captureEnvironment"]!["driverVersion"]);
+
+        string? older = FixtureOracleTests.FixturePath(Path.Combine("drv-610.88", "fixture-gpu.wpix"));
+        if (older == null) return;
+        var stale = Run("gpu.replay-check", "--capture", older, "--workspace", ws);
+        if (stale["captureEnvironment"]!["driverVersion"]!.GetValue<string>() == ok["captureEnvironment"]!["driverVersion"]!.GetValue<string>()) return;
+        Assert.False(stale["replayable"]!.GetValue<bool>());
+        Assert.Equal(ErrorCodes.ReplayIncompatibleDevice, stale["verdict"]!.GetValue<string>());
+        Assert.Contains("different drivers", stale["analysis"]!["notifications"]!["incompatibleDevice"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
     public void CpuQueueIsRefusedExplicitly()
     {
         string? capture = Ready("fixture-gpu.wpix");
