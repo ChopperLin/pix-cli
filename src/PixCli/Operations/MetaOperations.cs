@@ -1,0 +1,87 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+using PixCli.Contracts;
+using PixCli.Host;
+
+namespace PixCli.Operations;
+
+public static class OperationCatalog
+{
+    public static readonly IReadOnlyList<IOperation> All = new IOperation[]
+    {
+        new CapabilitiesOperation(),
+        new DescribeOperation(),
+        new DoctorOperation(),
+        new VersionOperation(),
+    };
+
+    public static IOperation? Find(string name) =>
+        All.FirstOrDefault(o => string.Equals(o.Spec.Name, name, StringComparison.Ordinal));
+
+    public static PixCliException Unknown(string name) =>
+        new(ErrorCodes.UsageUnknownOperation, $"Unknown operation '{name}'.",
+            PixCliException.RecoveryAction("list_operations", "Run `pix-cli capabilities` for the operation directory."),
+            new JsonObject { ["known"] = new JsonArray(All.Select(o => (JsonNode)JsonValue.Create(o.Spec.Name)!).ToArray()) });
+}
+
+internal sealed class CapabilitiesOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "capabilities", "Operation directory. --detail adds every parameter contract.",
+        "meta", "none", "cli", Array.Empty<ParameterSpec>(), Array.Empty<string>());
+
+    public JsonNode Execute(OperationContext context) => new JsonObject
+    {
+        ["operations"] = new JsonArray(OperationCatalog.All.Select(o => (JsonNode)o.Spec.ToJson(context.Detail)).ToArray()),
+        ["total"] = OperationCatalog.All.Count,
+        ["next"] = "Run `pix-cli describe <operation>` for one operation's full contract.",
+    };
+}
+
+internal sealed class DescribeOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "describe", "Complete parameter contract of one operation: `describe <operation>`.",
+        "meta", "none", "cli", Array.Empty<ParameterSpec>(), Array.Empty<string>());
+
+    public JsonNode Execute(OperationContext context)
+    {
+        string? name = context.Args.Positionals.FirstOrDefault();
+        if (name == null)
+        {
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "describe needs an operation name.",
+                PixCliException.RecoveryAction("list_operations", "Run `pix-cli capabilities` for names."));
+        }
+        var op = OperationCatalog.Find(name) ?? throw OperationCatalog.Unknown(name);
+        return op.Spec.ToJson(detail: true);
+    }
+}
+
+internal sealed class VersionOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "version", "CLI build, schema, content fingerprint and admitted PIX builds.",
+        "meta", "none", "cli", Array.Empty<ParameterSpec>(), Array.Empty<string>());
+
+    public JsonNode Execute(OperationContext context)
+    {
+        var asm = typeof(VersionOperation).Assembly;
+        string location = asm.Location;
+        string? fingerprint = File.Exists(location) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(location))).ToLowerInvariant() : null;
+        return new JsonObject
+        {
+            ["cliVersion"] = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? asm.GetName().Version?.ToString(),
+            ["schema"] = Envelope.Schema,
+            ["assemblySha256"] = fingerprint,
+            ["runtime"] = Environment.Version.ToString(),
+            ["admittedHosts"] = new JsonArray(AdmittedHosts.All.Select(h => (JsonNode)new JsonObject
+            {
+                ["installVersion"] = h.InstallVersion,
+                ["fileVersion"] = h.FileVersion,
+                ["buildTag"] = h.BuildTag,
+                ["profile"] = h.Profile,
+            }).ToArray()),
+        };
+    }
+}

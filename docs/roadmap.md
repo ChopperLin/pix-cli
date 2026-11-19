@@ -1,0 +1,61 @@
+# Atom-first roadmap (DAG)
+
+Goal: parity with the PIX on Windows GUI, tracked row by row in the
+[capability matrix](capability-matrix.md). Build atoms bottom-up along the dependency DAG.
+Reuse `pixtool` wherever it already exposes a fact; probe and implement only what it lacks.
+
+## Fixture strategy
+
+- **Real game `.wpix`** (user will supply): the closure fixture for G0–G5 and, if it uses DXR or
+  work graphs, G6. Large; store under `.local/fixtures/`, never in Git.
+- **Small owned D3D12 fixture** (optional, recommended): a tiny app we build so that each family
+  has a known expected answer (one draw, one known texture, one known buffer). It gives exact
+  oracles that a game capture cannot.
+- **Timing capture**: take one with `pixtool take-new-timing-capture` against the same app.
+- Until the game capture arrives, only P0 and the capture-free part of P2 can make progress.
+
+## Phase DAG
+
+```
+P0 harness ──┬── P1 official slice (pixtool + timing SQLite) ─────────────┐
+             │                                                            │ oracle
+             └── P2 L2 host probe ── P3 event structure ── P4 state ── P5 resources ── P6 geometry/shader exec
+                                         │                                  └── P7 RT / work graphs (RT fixture)
+                                         └── P6b perf extras (timeline, occupancy, deep analysis)
+T track:  P0 ── T-S (SQLite atoms) ── T-L2 (symbols, memory view) ── T-W (range/compare wrappers)
+Later:    D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits (needs a decision)
+```
+
+## Status (2026-11-19)
+
+| Phase | State |
+|---|---|
+| P0 | **Done.** `pix-cli` with `capabilities`, `describe`, `doctor`, `version`; exact host admission (2505.30), bounded process runner, versioned JSON envelope, 22 passing tests. `doctor` is healthy on this machine. |
+| P2 | **Capture-free gate passed** in `tools/probes/pix-host-probe` (headless `PIXApp` bootstrap, layout fix, preflight, engine connection, clean shutdown). Remaining gate: open a real `.wpix`, `StartAnalysis`, and match event lists against pixtool `save-event-list`. See [survey](survey.md#p2-probe-findings-2026-11-19-toolsprobespix-host-probe). |
+| P1 | Waiting for the real `.wpix` and a timing capture. |
+
+P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
+(same Global IDs, names, queues, timings) before any L2 atom is admitted.
+
+| Phase | Matrix rows | Work | Completion gate | Needs fixture |
+|---|---|---|---|---|
+| P0 | — | Exact PIX host detection (registry `SOFTWARE\Microsoft\PIX\InstalledVersions` + file versions), bounded `pixtool` runner (logs to `.local/`, timeouts, exit-code and log validation), JSON envelope, error codes, `capabilities`, `describe`, `doctor`, `version` | doctor reports exact build 2505.30; runner proves bounded output and cleanup | No |
+| P1 | X1–X4, G0.1–G0.7, G3.2, G5.3 | pixtool atoms; CSV/PNG parsed into paged JSON with provenance | Each atom closes on the real `.wpix` | Yes (game `.wpix`) |
+| P1-T | T0.1–T1.3 | SQLite + `PixStorage.dll` atoms | Closes on a real timing capture; no hardcoded counter IDs | Yes (timing capture) |
+| P2 | G0.8 | Out-of-process `pix-host` that loads PIX's managed assemblies, opens a capture, starts analysis and issues one request. First fix or bypass the `Microsoft.PIX.Automation` init failure (`BooleanSettingTemplate`). Fallback: host `Microsoft.PIX.Core` engine instances directly | Host starts and shuts down cleanly without a capture; then `GetEventListMultiColumnRequest` matches the P1 CSV exactly | Partly (host start needs none) |
+| P3 | G1.1–G1.5 | Event tree, API parameters, objects, warnings, debug messages | Matches P1 oracle; stable keys and paging | Yes |
+| P4 | G2.1–G2.8 | State at event, bindings, root args, descriptors, samplers, shaders | Each request re-establishes the event by `GpuEventKey` | Yes |
+| P5 | G3.1, G3.3–G3.8 | Resource inventory, arbitrary texture/buffer contents, history, pixel value/history | Artifact validated (hash, dims, format); RTV path cross-checked with pixtool `save-resource` | Yes |
+| P6 | G4.1–G4.5 | Mesh, shader output, bounded shader debugging, exceptions, stats | Bounded one-shot sessions; no hanging debugger state | Yes |
+| P6b | G5.1, G5.2, G5.4, G5.5 | GPU timeline, occupancy, vendor deep analysis, LOD stats | Vendor/adapter limits reported as explicit states | Yes |
+| P7 | G6.1–G6.4 | Acceleration structures, shader tables, DXR invocations, work graphs | Needs a capture that actually uses DXR / work graphs | Yes (RT) |
+| T-L2 / T-W | T1.4–T2.3 | Context switches, callstacks with symbols, file IO, memory, range/compare wrappers | Symbol resolution status explicit | Yes |
+| Later | D1, O1, O2, G7.1 | TDR dumps, System Monitor, vendor traces, edit-and-replay | Each needs its own fixture or user decision | Yes |
+
+## Open decisions
+
+- **G7.1 (shader/PSO edits):** these mutate replay state. In scope for parity, or read-only only?
+- **Acquisition (X):** NSightAnalyzer excluded acquisition; here it is in scope because pixtool
+  already provides it. Confirm.
+- **Language/runtime:** C#/.NET 8 matches PIX's own runtime (`net8.0-windows`), so the L2 host can
+  load PIX assemblies directly. The CLI itself can share the solution.

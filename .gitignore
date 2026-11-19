@@ -1,0 +1,9 @@
+# Build output
+bin/
+obj/
+*.user
+.vs/
+
+# Local fixtures, run artifacts, decompiled PIX code: never commit
+.local/
+*.wpix

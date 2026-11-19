@@ -1,0 +1,106 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace PixCli.Contracts;
+
+/// <summary>Stable error codes. Agents branch on these, never on message text.</summary>
+public static class ErrorCodes
+{
+    public const string UsageUnknownOperation = "usage.unknown_operation";
+    public const string UsageInvalidArgument = "usage.invalid_argument";
+    public const string HostNotInstalled = "host.not_installed";
+    public const string HostNotAdmitted = "host.not_admitted";
+    public const string HostIncomplete = "host.incomplete";
+    public const string PixtoolMissing = "pixtool.missing";
+    public const string PixtoolTimeout = "pixtool.timeout";
+    public const string PixtoolFailed = "pixtool.failed";
+    public const string OutputTooLarge = "output.too_large";
+    public const string Internal = "internal.error";
+}
+
+/// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>
+public sealed class PixCliException : Exception
+{
+    public string Code { get; }
+    public JsonObject? Recovery { get; }
+    public JsonObject? Details { get; }
+
+    public PixCliException(string code, string message, JsonObject? recovery = null, JsonObject? details = null, Exception? inner = null)
+        : base(message, inner)
+    {
+        Code = code;
+        Recovery = recovery;
+        Details = details;
+    }
+
+    public static JsonObject RecoveryAction(string action, string detail) =>
+        new() { ["action"] = action, ["detail"] = detail };
+}
+
+/// <summary>
+/// The single versioned JSON document written to stdout for every invocation.
+/// </summary>
+public sealed class Envelope
+{
+    public const string Schema = "pix-cli/0.1";
+    public const int MaxStdoutBytes = 1024 * 1024;
+
+    public required string Operation { get; init; }
+    public bool Ok { get; init; }
+    public JsonNode? Data { get; init; }
+    public JsonObject? Error { get; init; }
+    public JsonArray Warnings { get; init; } = new();
+    public JsonObject Provenance { get; init; } = new();
+    public long ElapsedMs { get; set; }
+
+    public static Envelope Success(string operation, JsonNode? data, JsonObject provenance, JsonArray? warnings = null) =>
+        new() { Operation = operation, Ok = true, Data = data, Provenance = provenance, Warnings = warnings ?? new JsonArray() };
+
+    public static Envelope Failure(string operation, PixCliException ex, JsonObject provenance) =>
+        new()
+        {
+            Operation = operation,
+            Ok = false,
+            Provenance = provenance,
+            Error = new JsonObject
+            {
+                ["code"] = ex.Code,
+                ["message"] = ex.Message,
+                ["recovery"] = ex.Recovery?.DeepClone(),
+                ["details"] = ex.Details?.DeepClone(),
+            },
+        };
+
+    public JsonObject ToJson() => new()
+    {
+        ["schema"] = Schema,
+        ["operation"] = Operation,
+        ["ok"] = Ok,
+        ["data"] = Data?.DeepClone(),
+        ["error"] = Error?.DeepClone(),
+        ["warnings"] = Warnings.DeepClone(),
+        ["provenance"] = Provenance.DeepClone(),
+        ["elapsedMs"] = ElapsedMs,
+    };
+
+    /// <summary>
+    /// Serializes the envelope. If the result exceeds the stdout cap, a bounded
+    /// output.too_large failure is returned instead of a truncated document.
+    /// </summary>
+    public string Serialize(bool pretty)
+    {
+        // Relaxed escaping keeps paths, quotes and backticks readable; stdout is never embedded in HTML.
+        var options = new JsonSerializerOptions { WriteIndented = pretty, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+        string text = ToJson().ToJsonString(options);
+        if (Encoding.UTF8.GetByteCount(text) <= MaxStdoutBytes) return text;
+
+        var tooLarge = new PixCliException(
+            ErrorCodes.OutputTooLarge,
+            $"Result exceeds the {MaxStdoutBytes} byte stdout cap.",
+            PixCliException.RecoveryAction("narrow_request", "Request a smaller page with --limit or a narrower scope."));
+        var replacement = Failure(Operation, tooLarge, Provenance);
+        replacement.ElapsedMs = ElapsedMs;
+        return replacement.ToJson().ToJsonString(options);
+    }
+}

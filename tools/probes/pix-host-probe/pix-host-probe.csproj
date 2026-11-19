@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    P2 probe: hosts the installed PIX (headless) in-process and exercises the
+    Microsoft.PIX.Automation surface. PIX assemblies are referenced from the
+    install directory and never copied or redistributed.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>PixHostProbe</RootNamespace>
+    <PixInstallDir Condition="'$(PixInstallDir)' == ''">C:\Program Files\Microsoft PIX\2505.30</PixInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.PIX.Automation">
+      <HintPath>$(PixInstallDir)\Microsoft.PIX.Automation.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>
