@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    L2 feasibility probe for PIX 2610.28 (exact build). Hosts the installed PIX headless in this
+    process (no Microsoft.PIX.Automation, which 2610.28 no longer ships) and issues PIX's own engine
+    requests against a run-local copy of a capture. PIX assemblies are referenced from the install
+    directory at compile time only (Private=false): never copied, never redistributed. Probe code,
+    not product code (AGENTS.md rule 7); not part of PixCli.slnx.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625</NoWarn>
+    <RootNamespace>PixL2Probe</RootNamespace>
+    <PixInstallDir Condition="'$(PixInstallDir)' == ''">C:\Program Files\Microsoft PIX\2610.28</PixInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.PIX.UI"><HintPath>$(PixInstallDir)\Microsoft.PIX.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.Core"><HintPath>$(PixInstallDir)\Microsoft.PIX.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.TimingCaptures"><HintPath>$(PixInstallDir)\Microsoft.PIX.TimingCaptures.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CommunityToolkit.Mvvm"><HintPath>$(PixInstallDir)\CommunityToolkit.Mvvm.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.Engine.Typedefs"><HintPath>$(PixInstallDir)\Microsoft.PIX.Engine.Typedefs.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

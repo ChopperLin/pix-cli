@@ -365,3 +365,44 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   entry point/target are empty; with analysis the fixture's VS/PS/CS report `VSMain`/`vs_5_1` etc.
   and the SOURCE node is fixture.hlsl verbatim. IL/ISA return E_NOTIMPL for these DXBC (sm5.1)
   shaders; the game draw returns 0x8ABC0031 for source (probably no embedded source/PDB; unconfirmed).
+
+## L2 on PIX 2610.28 (2026-11-19, `tools/probes/pix-l2-probe`)
+
+Feasibility probe: host PIX headless in an external net10.0-windows process, open a GPU capture
+through PIX's own document path, start analysis and issue a GUI-only engine request.
+
+- **Bootstrap needs no `Microsoft.PIX.Automation`.** Same as 2505.30 minus Automation:
+  `PIX.PixAppMode = AppMode.Headless`, `new PIXApp()`, `CommandLineArgs = ["HeadlessApi"]`,
+  `PixOptions.Instance.DebugEnginePrompt = false`, `Run()` on a dedicated STA thread (~1.2 s).
+  PIX assemblies are referenced from the install directory at compile time only.
+- The 2505.30 LayoutManager hazard is still present: one `Microsoft.PIX.Docking.LayoutManager`
+  handler on `DocumentManager.ActiveDocumentChanged`; removing it lets documents open headless.
+- **Open:** `PixMainWindow.OpenDocument(path, isUntitled: false, completion)` (the GUI's own path:
+  `CaptureDocumentIdentity.TryCreateCaptureDocumentIdentity` → factory `CreateDocument` →
+  `Initialize` → factory open request). If identity creation fails it shows an error and never
+  calls the completion, so a host must preflight and bound the wait. With `isUntitled: false`
+  the run-local copy survived close (the 2505.30 delete-on-close came from Automation's untitled
+  path); the copy rule stays.
+- **Analysis:** `GpuBaseDocument.StartAnalysis(permitTimingCollection: false, ignoreIncompatibilities: true)`;
+  fixture 1.2 s, DLSSRR-OFF 10.8 s (RTX 5070 Ti capture on an RTX 5080).
+- **Requests:** PIX's request classes are mostly private nested types, but they are thin:
+  `EngineRequest<GpuBaseDocument>` + `RequestOpcode` + a `BlobBuilder` blob, enqueued on
+  `doc.RequestProcessor` from the dispatcher; the response is `ResponseBlob` parsed with
+  `BlobParser` into `Microsoft.PIX.Engine.TypeDefs` structs. The engine opcode table also holds
+  `PIX_OP_API_GPU_CAPTURE_*`: the official PIX API and the GUI talk to the same engine.
+- **Resource identity:** engine requests take the engine resource id, not the API object id.
+  `PIX_OP_PREFETCH_ALL_RESOURCES` returns `PixGpuResourceDesc[]` with `Id` (engine) and `ApiRef`
+  (API object id). One ApiRef can have several engine ids (fixture: 6 -> 1 and 12; game 5214 -> 3
+  ids) with identical descriptions and identical pixel history.
+- **Pixel history (G3.7)** via `PIX_OP_GET_PIXEL_HISTORY` (`PixOpGetPixelHistory`: engine id, x, y,
+  z, mip, slice, sample) -> `PixelHistoryHeader` + `PixelModificationRecord[]` (mod type, Global
+  ID, before/after raw value, stage, kill reason):
+  - fixture `FixtureOffscreenRT` (128,128): RECREATION -> CLEAR GID 4 (25,51,76,255) -> DRAW GID 6
+    (255,127,64,255); (5,5): RECREATION -> CLEAR only. Equals the fixture oracle.
+  - DLSSRR-OFF `CloudShadow` (5214) (251,5): RECREATION -> DRAW GID 347, before
+    `000C05F1005D0540`, after `000C05ED005C053C`, byte-identical to the official API's
+    `GetTextureBytesFromResource` before/after draw 347; (128,128), which draw 347 leaves
+    unchanged (2,763 texels change), has RECREATION only. Each request ~1.5 s on the game.
+- Every run (2 fixture, 2 game) shut down cleanly: no `WinPix*` process left, game end to end
+  ~43 s including a 3.3 GB copy.
+

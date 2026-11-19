@@ -44,8 +44,8 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     after the install-directory resolver is in place. At most one PIX analysis (replay) runs per machine: every
     `AnalysisSession` holds the `pix-cli-pix-analysis` mutex (overlapping sessions silently
     returned a different counter catalog).
-    **L2 host invariants** (proven on 2505.30, see survey; `Microsoft.PIX.Automation` no longer
-    ships in 2610.28, so these are history until a 2610.28 L2 host exists): start `PIXApp` headless yourself, never
+    **L2 host invariants** (2505.30, re-proven on 2610.28 by `tools/probes/pix-l2-probe`, which
+    needs no `Microsoft.PIX.Automation`; see survey): start `PIXApp` headless yourself, never
     Automation's own hosted path; detach `LayoutManager` from `ActiveDocumentChanged`; preflight
     every capture with `CaptureDocumentIdentity` before Automation `Open` (its error path
     deadlocks); reserve real stdout and redirect `Console.Out` before PIX starts; never start the
