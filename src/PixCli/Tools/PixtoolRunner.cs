@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using PixCli.Contracts;
 using PixCli.Host;
 
@@ -9,7 +9,7 @@ namespace PixCli.Tools;
 /// Runs the admitted pixtool.exe with bounded runtime and output. pixtool's own log always goes
 /// into the run directory; its stdout/stderr are captured to files and never reach our stdout.
 /// </summary>
-public sealed class PixtoolRunner
+public sealed partial class PixtoolRunner
 {
     private readonly PixInstallation install;
     private readonly string runDirectory;
@@ -20,7 +20,9 @@ public sealed class PixtoolRunner
         this.runDirectory = runDirectory;
     }
 
-    public sealed record Invocation(BoundedProcessResult Process, string LogPath, IReadOnlyList<string> Arguments, IReadOnlyList<int> LeftoverPids)
+    public string RunDirectory => runDirectory;
+
+    public sealed record Invocation(BoundedProcessResult Process, string LogPath, IReadOnlyList<string> Arguments)
     {
         public JsonObject ToJson() => new()
         {
@@ -33,16 +35,23 @@ public sealed class PixtoolRunner
             ["logPath"] = File.Exists(LogPath) ? LogPath : null, // pixtool writes no log for --help
             ["stdoutBytes"] = Process.StdoutBytes,
             ["stderrBytes"] = Process.StderrBytes,
-            ["leftoverPids"] = new JsonArray(LeftoverPids.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
+            ["leftoverProcesses"] = new JsonArray(Process.LeftoverProcesses.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
         };
     }
 
-    /// <summary>
-    /// Runs pixtool with <paramref name="commandArguments"/> (pixtool commands and their options).
-    /// Throws pixtool.timeout on timeout. Exit-code interpretation is the caller's job because
-    /// pixtool exits 255 for --help.
-    /// </summary>
+    /// <summary>Runs pixtool with raw tokens (used for --help). Exit-code interpretation is the caller's job.</summary>
     public Invocation Run(string label, IReadOnlyList<string> commandArguments, TimeSpan timeout)
+    {
+        var cmd = new PixtoolCommandLine();
+        foreach (var a in commandArguments)
+        {
+            if (a.StartsWith("--", StringComparison.Ordinal)) cmd.Flag(a[2..]);
+            else cmd.Command(a);
+        }
+        return Run(label, cmd, timeout);
+    }
+
+    public Invocation Run(string label, PixtoolCommandLine command, TimeSpan timeout)
     {
         if (!File.Exists(install.PixtoolPath))
         {
@@ -51,14 +60,15 @@ public sealed class PixtoolRunner
         }
 
         string logPath = Path.Combine(runDirectory, label + ".pixtool.log");
-        var args = new List<string> { "--output=trace", "--log=verbose", "--log-file=" + logPath };
-        args.AddRange(commandArguments);
+        var full = new PixtoolCommandLine()
+            .Option("output", "trace")
+            .Option("log", "verbose")
+            .Option("log-file", logPath);
+        string raw = full.Build() + " " + command.Build();
+        var display = full.Display.Concat(command.Display).ToList();
 
-        var before = PixtoolPids();
-        var result = BoundedProcess.Run(install.PixtoolPath, args, runDirectory, label, timeout);
-        var leftovers = PixtoolPids().Except(before).ToList();
-
-        var invocation = new Invocation(result, logPath, args, leftovers);
+        var result = BoundedProcess.RunRaw(install.PixtoolPath, raw, runDirectory, label, timeout);
+        var invocation = new Invocation(result, logPath, display);
         if (result.TimedOut)
         {
             throw new PixCliException(ErrorCodes.PixtoolTimeout,
@@ -69,6 +79,53 @@ public sealed class PixtoolRunner
         return invocation;
     }
 
-    private static HashSet<int> PixtoolPids() =>
-        Process.GetProcessesByName("pixtool").Select(p => p.Id).ToHashSet();
+    /// <summary>
+    /// Runs a pixtool command chain that must succeed (exit code 0). On failure, maps PIX's
+    /// error text to a stable code: missing counter permissions, or generic pixtool.failed.
+    /// </summary>
+    public Invocation RunChecked(string label, PixtoolCommandLine command, TimeSpan timeout)
+    {
+        var inv = Run(label, command, timeout);
+        if (inv.Process.ExitCode == 0 && inv.Process.LeftoverProcessCount == 0) return inv;
+
+        string output = SafeRead(inv.Process.StdoutPath) + "\n" + SafeRead(inv.Process.StderrPath);
+        var details = new JsonObject
+        {
+            ["invocation"] = inv.ToJson(),
+            ["pixtoolErrors"] = new JsonArray(ErrorLines(output).Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
+        };
+
+        if (inv.Process.LeftoverProcessCount > 0)
+        {
+            throw new PixCliException(ErrorCodes.PixtoolFailed, "pixtool exited but left child processes behind (terminated with its job).",
+                PixCliException.RecoveryAction("inspect_run_directory", inv.Process.StdoutPath), details);
+        }
+        if (output.Contains("E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS", StringComparison.Ordinal))
+        {
+            throw new PixCliException(ErrorCodes.CounterPermissionMissing,
+                "PIX cannot collect GPU counters: the user lacks performance-logging permissions.",
+                PixCliException.RecoveryAction("grant_counter_permission",
+                    "Add the user to the local 'Performance Log Users' group and reboot, or run as Administrator. Requests without counters still work."),
+                details);
+        }
+        throw new PixCliException(ErrorCodes.PixtoolFailed,
+            $"pixtool exited with code {inv.Process.ExitCode}.",
+            PixCliException.RecoveryAction("inspect_run_directory", inv.Process.StdoutPath), details);
+    }
+
+    internal static IEnumerable<string> ErrorLines(string output) =>
+        output.Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => ErrorLine().IsMatch(l))
+            .Take(20);
+
+    [GeneratedRegex(@"(pixtool error|failed:|Invalid command line|\(E_[A-Z_]+\))", RegexOptions.IgnoreCase)]
+    private static partial Regex ErrorLine();
+
+    private static string SafeRead(string path)
+    {
+        try { return File.Exists(path) ? File.ReadAllText(path) : ""; }
+        catch (IOException) { return ""; }
+    }
+
 }

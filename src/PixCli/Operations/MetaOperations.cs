@@ -14,6 +14,14 @@ public static class OperationCatalog
         new DescribeOperation(),
         new DoctorOperation(),
         new VersionOperation(),
+        new CaptureInfoOperation(),
+        new GpuEventsOperation(),
+        new GpuScreenshotOperation(),
+        new GpuExportTargetOperation(),
+        new TimingInfoOperation(),
+        new TimingEventsOperation(),
+        new TimingExecutionsOperation(),
+        new TimingCountersOperation(),
     };
 
     public static IOperation? Find(string name) =>

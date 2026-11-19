@@ -74,11 +74,11 @@ internal sealed class DoctorOperation : IOperation
                 string help = File.ReadAllText(inv.Process.StdoutPath) + "\n" + File.ReadAllText(inv.Process.StderrPath);
                 var missing = RequiredPixtoolCommands.Where(c => !HelpListsCommand(help, c)).ToList();
                 bool usageSeen = help.Contains("Usage: pixtool", StringComparison.Ordinal);
-                string status = usageSeen && missing.Count == 0 && inv.LeftoverPids.Count == 0 ? "pass" : "fail";
+                string status = usageSeen && missing.Count == 0 && inv.Process.LeftoverProcessCount == 0 ? "pass" : "fail";
                 checks.Add(Check("pixtool.commands", status,
                     !usageSeen ? "pixtool --help did not print its usage text."
                     : missing.Count > 0 ? "pixtool lacks commands: " + string.Join(", ", missing)
-                    : inv.LeftoverPids.Count > 0 ? "pixtool left processes behind." : null,
+                    : inv.Process.LeftoverProcessCount > 0 ? "pixtool left child processes behind." : null,
                     new JsonObject
                     {
                         ["exitCode"] = inv.Process.ExitCode,

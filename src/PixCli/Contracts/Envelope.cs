@@ -15,6 +15,13 @@ public static class ErrorCodes
     public const string PixtoolMissing = "pixtool.missing";
     public const string PixtoolTimeout = "pixtool.timeout";
     public const string PixtoolFailed = "pixtool.failed";
+    public const string PixtoolUnparseableOutput = "pixtool.unparseable_output";
+    public const string CounterPermissionMissing = "pix.counter_permission_missing";
+    public const string CaptureNotFound = "capture.not_found";
+    public const string CaptureWrongKind = "capture.wrong_kind";
+    public const string EventNotFound = "event.not_found";
+    public const string ArtifactInvalid = "artifact.invalid";
+    public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
     public const string Internal = "internal.error";
 }

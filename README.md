@@ -13,8 +13,30 @@ dotnet build .\PixCli.slnx -c Release
 dotnet test .\tests\PixCli.Tests -c Release
 ```
 
-Current operations: `capabilities`, `describe <op>`, `doctor`, `version`. No arguments returns
-the operation directory. Exit codes: 0 success, 1 operation failure, 2 usage error.
+Operations (no arguments returns the directory; `describe <op>` gives the full contract):
+
+| Operation | Source | What it returns |
+|---|---|---|
+| `capabilities`, `describe`, `doctor`, `version` | cli | directory, contracts, environment checks, build identity |
+| `capture.info` | cli | capture identity: path, size, SHA-256, container kind |
+| `gpu.events` | pixtool | event tree (index, parent, name, Global ID, depth), filters, paging, optional counters |
+| `gpu.screenshot` | pixtool | capture-time screenshot PNG |
+| `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
+| `timing.info` | timing SQLite | capture facts, target process, PIX event threads, API queues |
+| `timing.events` | timing SQLite | per PIX event: CPU/GPU count, total/avg/min/max ns, execution vs stall |
+| `timing.executions` | timing SQLite | individual executions of one event |
+| `timing.counters` | timing SQLite | counter catalog and samples |
+
+Exit codes: 0 success, 1 operation failure, 2 usage error. GPU atoms never open the caller's
+file: they copy it into a run directory first (PIX may delete files it opens).
+
+Example:
+
+```powershell
+pix-cli gpu.events --capture C:\caps\frame.wpix --has-global-id true --limit 50
+pix-cli gpu.export-target --capture C:\caps\frame.wpix --global-id 6 --target rtv0
+pix-cli timing.events --capture C:\caps\timing.wpix --sort gpu-total --limit 10
+```
 
 Global options: `--pretty`, `--detail`, `--help`, `--workspace <dir>` (default
 `PIX_CLI_WORKSPACE` or `%LOCALAPPDATA%\pix-cli`), `--pix-dir <dir>` (default `PIX_CLI_PIX_DIR`

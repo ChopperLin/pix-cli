@@ -89,10 +89,20 @@ internal static class Program
                 }
             }
 
-            // Give engine child processes a moment to exit, then compare.
-            Thread.Sleep(2000);
-            var after = SnapshotPixProcesses();
-            var leftovers = after.Where(p => !before.Any(b => b.Id == p.Id)).ToList();
+            // PIX helper processes (e.g. WinPixServices) exit asynchronously after shutdown.
+            // Poll up to 20 s; only processes still alive after that count as leftovers.
+            var settle = Stopwatch.StartNew();
+            List<ProcInfo> after, leftovers;
+            do
+            {
+                Thread.Sleep(500);
+                after = SnapshotPixProcesses();
+                leftovers = after.Where(p => !before.Any(b => b.Id == p.Id) && !IsComHelper(p)).ToList();
+            } while (leftovers.Count > 0 && settle.Elapsed < TimeSpan.FromSeconds(20));
+            report["processSettleMs"] = settle.ElapsedMilliseconds;
+            // WinPixServices is PIX's out-of-proc COM server. It holds references from this process
+            // and exits on its own after this process ends, so only the parent can verify it.
+            report["comHelpersAtExit"] = ToJson(after.Where(p => !before.Any(b => b.Id == p.Id) && IsComHelper(p)));
             report["pixProcessesAfter"] = ToJson(after);
             report["leftoverProcesses"] = ToJson(leftovers);
             if (leftovers.Count > 0) exitCode = 3;
@@ -249,6 +259,8 @@ internal static class Program
     }
 
     private record ProcInfo(int Id, string Name);
+
+    private static bool IsComHelper(ProcInfo p) => p.Name.Equals("WinPixServices", StringComparison.OrdinalIgnoreCase);
 
     private static List<ProcInfo> SnapshotPixProcesses() =>
         Process.GetProcesses()
@@ -512,17 +524,52 @@ internal static class AutomationProbe
         if (options.TryGetValue("capture", out var capturePath))
         {
             int maxEvents = options.TryGetValue("max-events", out var me) ? int.Parse(me) : 50;
-            string full = Path.GetFullPath(capturePath);
+            // PIX Automation opens a path as an *untitled new capture* (isUntitled = !IsSaved) and
+            // deletes that file when the document closes. Never hand PIX the caller's file:
+            // open a run-local copy and verify the original is byte-identical afterwards.
+            string original = Path.GetFullPath(capturePath);
+            string originalHash = Sha256(original);
+            string runDir = Path.Combine(Path.GetTempPath(), "pix-cli-probe", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(runDir);
+            string copy = Path.Combine(runDir, Path.GetFileName(original));
+            File.Copy(original, copy);
             bool admissible = false;
             Program.Step("capture.preflight", () =>
             {
-                var r = host.PreflightCapture(full, callTimeout);
+                var r = host.PreflightCapture(copy, callTimeout);
                 admissible = !r["failed"]!.GetValue<bool>();
                 if (!admissible) throw new InvalidOperationException("PIX rejected the capture: " + r["hresult"]);
+                r["original"] = original;
+                r["runLocalCopy"] = copy;
+                r["sha256"] = originalHash;
                 return r;
             });
-            if (admissible) CaptureProbe(runtime, full, maxEvents);
+            try
+            {
+                if (admissible) CaptureProbe(runtime, copy, maxEvents);
+            }
+            finally
+            {
+                Program.Step("capture.originalUntouched", () =>
+                {
+                    string after = Sha256(original);
+                    if (after != originalHash) throw new InvalidOperationException("Original capture changed or vanished.");
+                    return new JsonObject
+                    {
+                        ["sha256"] = after,
+                        ["runLocalCopyExistsAfterClose"] = File.Exists(copy),
+                    };
+                });
+                try { Directory.Delete(runDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
         }
+    }
+
+    private static string Sha256(string path)
+    {
+        if (!File.Exists(path)) return "<missing>";
+        using var stream = File.OpenRead(path);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream)).ToLowerInvariant();
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

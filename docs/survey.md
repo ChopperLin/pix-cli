@@ -77,6 +77,52 @@ Root cause of the smoke-test failure, and the working bootstrap:
 Also observed: `pixtool --help` exits with code `-1` (0xFFFFFFFF), writes usage to stdout and
 writes no log file.
 
+## Fixture findings (2026-11-19, `fixtures/d3d12-fixture`)
+
+**pixtool**
+- Parses its own command line. Option values containing `=` or starting with `--` work only as
+  `--opt="value"` (`--setenv=A=B` → "Unknown command '='"; `--command-line=--x` → unknown option).
+  Quoted positionals with spaces work. `PixtoolRunner` builds the raw command line accordingly.
+- `launch … take-capture --frames=1 save-capture x.wpix`: ~1.5 s for the fixture; pixtool ends the app.
+- `save-event-list` CSV header: `Queue ID, Parent, Name, Global ID[, counters…]`. The first column
+  is the **event index** (0-based; `Parent` refers to it, -1 = root), not a queue id. `Global ID`
+  is filled only for GPU work items (dispatch, draw, clear, copy, barrier, signal, present). Names
+  carry no API parameters. One queue per list (`--queue-name`).
+- Counters need performance-logging permission: without it `save-event-list --counters=*` fails with
+  `E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS` (fix: user in *Performance Log Users* + reboot, or
+  admin). A failing command stops the chain (exit 7). `list-counters` works without permission.
+- `save-resource --depth` writes a 16-bit gray *visualization* (clear 1.0 → 65535, 0.5 → 48192), not raw depth.
+- pixtool does not delete or modify the file it opens (hash unchanged).
+
+**Automation / L2 host**
+- **Destructive:** Automation opens a capture path as an *untitled new capture*
+  (`isUntitled = !IsSaved`, always true for opened paths) and PIX deletes that file when the document
+  closes (`ReleaseTemporaryCaptureFileRef`). `AutomationDocument.Save` on an unopened document
+  `File.Move`s the original. Observed: the fixture `.wpix` vanished after the first probe run. The
+  probe now opens only a run-local copy and verifies the original's SHA-256 afterwards.
+- With that, the P2 gate closed: preflight → `Open` (0.6–1.3 s) → `StartAnalysis` (0.7–18.6 s,
+  high variance) → `GpuEventLists` → `Close`. Its 34 events match pixtool's CSV row for row (index, name).
+- `WinPixServices.exe` is PIX's out-of-proc COM server (tracked temporary files, engine services).
+  It stays alive while the host holds references and exits on its own afterwards; only the parent
+  process can verify it is gone. pixtool does not start it.
+
+**Timing capture (SQLite)**
+- Confirmed SQLite; 114 tables. `PixStorage.dll` loads with `sqlite3_batchexpand_init` and registers
+  eponymous virtual tables `PixCpuExecution(BeginTimestamp, EndTimestamp, Level, ThreadRowId, EventId, Color)`,
+  `PixCpuExecutionTimes(Duration, Execution, Stall, EventId, BeginTimestamp, EndTimestamp)`,
+  `PixCpuMarker(InfoId, Timestamp, ThreadId, Color)`,
+  `PixGpuExecution(BeginTimestamp, EndTimestamp, Level, ApiCommandQueueId, EventId, Color)`,
+  `PixCounters(CounterId, Timestamp, Value)`.
+- Names: `PixEventInfo(Id, NameId, Count, GpuCount, MinCpuLevel, MinGpuLevel)` → `Strings(Id, Value)`;
+  2147483647 means "never on that side". Queues: `ApiCommandQueue(NameId, …)` carries the D3D debug name.
+- `CaptureFacts`: 1 start, 2 first reliable, 3 last event, 4 target PID (observed), 12 ticks/s
+  (= 1e9, timestamps are ns), 24 stop. `Threads.ProcThreadId` packs `(pid << 32) | tid`.
+- Fixture oracle matched: 5 CPU markers × 510, 4 GPU markers × 507 on `FixtureDirectQueue`, 6 GPU
+  memory counters (MB).
+
+**Job objects:** pixtool children (and their `conhost.exe`) live in a per-run job; conhost is ignored,
+other descendants get a 10 s grace period, then the job kills them.
+
 ## Internal (probing targets)
 
 - Architecture: `Microsoft.PIX.UI` / `Microsoft.PIX.Core` → `EngineRequest` / `EngineMultiRequest`

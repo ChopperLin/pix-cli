@@ -42,6 +42,9 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     every capture with `CaptureDocumentIdentity` before Automation `Open` (its error path
     deadlocks); reserve real stdout and redirect `Console.Out` before PIX starts; never start the
     host with exactly one command-line argument; bound every dispatcher call with a timeout.
+    **PIX deletes a capture opened through Automation when it closes** (it is treated as an
+    untitled new capture): hand PIX only a run-local copy, never the caller's file.
+    pixtool command lines are built with `PixtoolCommandLine` (quoted `--opt="value"` form).
 14. **Decompiled PIX code stays out of the repo.** Decompile only into a scratch or `.local/`
     directory; commit findings and our own code, never PIX source or binaries.
 15. **Fixtures close rows.** A matrix row becomes `verified` only with a real fixture, exact build

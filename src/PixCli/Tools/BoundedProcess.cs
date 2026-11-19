@@ -14,7 +14,11 @@ public sealed record BoundedProcessResult(
     bool StdoutTruncated,
     bool StderrTruncated,
     string StdoutHead,
-    string StderrHead);
+    string StderrHead,
+    IReadOnlyList<string> LeftoverProcesses)
+{
+    public int LeftoverProcessCount => LeftoverProcesses.Count;
+}
 
 /// <summary>
 /// Runs a child process with a hard timeout, kills the whole tree on timeout, and captures
@@ -32,7 +36,28 @@ public static class BoundedProcess
         string label,
         TimeSpan timeout,
         string? workingDirectory = null,
-        long maxCaptureBytes = DefaultMaxCaptureBytes)
+        long maxCaptureBytes = DefaultMaxCaptureBytes) =>
+        RunCore(fileName, psi => { foreach (var a in arguments) psi.ArgumentList.Add(a); }, runDirectory, label, timeout, workingDirectory, maxCaptureBytes);
+
+    /// <summary>Same as <see cref="Run"/>, with a caller-built raw command line (for tools that parse their own).</summary>
+    public static BoundedProcessResult RunRaw(
+        string fileName,
+        string rawArguments,
+        string runDirectory,
+        string label,
+        TimeSpan timeout,
+        string? workingDirectory = null,
+        long maxCaptureBytes = DefaultMaxCaptureBytes) =>
+        RunCore(fileName, psi => psi.Arguments = rawArguments, runDirectory, label, timeout, workingDirectory, maxCaptureBytes);
+
+    private static BoundedProcessResult RunCore(
+        string fileName,
+        Action<ProcessStartInfo> configureArguments,
+        string runDirectory,
+        string label,
+        TimeSpan timeout,
+        string? workingDirectory,
+        long maxCaptureBytes)
     {
         Directory.CreateDirectory(runDirectory);
         string stdoutPath = Path.Combine(runDirectory, label + ".stdout.txt");
@@ -50,11 +75,13 @@ public static class BoundedProcess
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
-        foreach (var a in arguments) psi.ArgumentList.Add(a);
+        configureArguments(psi);
 
         var sw = Stopwatch.StartNew();
+        using var job = new ProcessJob();
         using var process = new Process { StartInfo = psi };
         process.Start();
+        job.Assign(process);
         process.StandardInput.Close();
 
         using var stdoutSink = new CappedSink(stdoutPath, maxCaptureBytes);
@@ -73,6 +100,8 @@ public static class BoundedProcess
             process.WaitForExit(); // drains async readers
         }
         Task.WaitAll(new[] { stdoutTask, stderrTask }, TimeSpan.FromSeconds(10));
+        // Descendants of this child only (not other instances); the job kills them on dispose.
+        var leftovers = job.WaitForDescendants(TimeSpan.FromSeconds(10));
         sw.Stop();
 
         return new BoundedProcessResult(
@@ -86,7 +115,8 @@ public static class BoundedProcess
             StdoutTruncated: stdoutSink.Truncated,
             StderrTruncated: stderrSink.Truncated,
             StdoutHead: stdoutSink.Head,
-            StderrHead: stderrSink.Head);
+            StderrHead: stderrSink.Head,
+            LeftoverProcesses: leftovers);
     }
 
     private sealed class CappedSink : IDisposable

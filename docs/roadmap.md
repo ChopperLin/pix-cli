@@ -30,9 +30,14 @@ Later:    D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits (needs a 
 
 | Phase | State |
 |---|---|
-| P0 | **Done.** `pix-cli` with `capabilities`, `describe`, `doctor`, `version`; exact host admission (2505.30), bounded process runner, versioned JSON envelope, 22 passing tests. `doctor` is healthy on this machine. |
-| P2 | **Capture-free gate passed** in `tools/probes/pix-host-probe` (headless `PIXApp` bootstrap, layout fix, preflight, engine connection, clean shutdown). Remaining gate: open a real `.wpix`, `StartAnalysis`, and match event lists against pixtool `save-event-list`. See [survey](survey.md#p2-probe-findings-2026-11-19-toolsprobespix-host-probe). |
-| P1 | Waiting for the real `.wpix` and a timing capture. |
+| P0 | **Done.** `capabilities`, `describe`, `doctor`, `version`; exact host admission (2505.30), job-contained bounded runner, versioned JSON envelope. |
+| Fixture | **Done.** `fixtures/d3d12-fixture` (deterministic oracle app) + GPU and timing captures under `.local/fixtures`. |
+| P1 | **First slice verified on the fixture:** `capture.info`, `gpu.events` (G0.1 structure), `gpu.screenshot` (G0.3), `gpu.export-target` (G3.2). Counter columns blocked by missing counter permission on this machine. Remaining: X1–X4 acquisition atoms, G0.2, G0.4–G0.7, G5.3. |
+| P1-T | **Verified on the fixture:** `timing.info`, `timing.events`, `timing.executions`, `timing.counters` (T0.1, T0.2, T1.1–T1.3). |
+| P2 | **Gate passed on the fixture:** headless host opens a run-local copy, analyses it and returns the same 34 events as pixtool. Next: productize the host as a separate bounded process and start P3. |
+| Game capture | Pending: `files/dlssrr-pix.7z` (5.1 GB) is still being copied; it will close the same rows on real content. |
+
+43 tests pass (unit + fixture oracle).
 
 P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
 (same Global IDs, names, queues, timings) before any L2 atom is admitted.

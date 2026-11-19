@@ -31,10 +31,11 @@ Each row has exactly one status:
 ## Identity keys (shared by every atom)
 
 - `CaptureKey` = SHA-256 + byte length of the capture file + exact PIX build that decoded it.
-- `GpuEventKey` = `CaptureKey` + queue + PIX **Global ID** + event name. Global ID is shared by
-  `pixtool` (`--global-id`, `save-event-list`) and the internal requests, so the pixtool CSV is the
-  oracle for L2 event atoms. Atoms re-verify the name; a marker name alone is never an identity
-  (pixtool documents `--marker` as undefined across queues).
+- `GpuEventKey` = `CaptureKey` + queue + **event index** + event name, plus the PIX **Global ID**
+  when the event is a GPU work item. Observed on 2505.30: markers and state-setting calls have no
+  Global ID; the event index (pixtool CSV first column, Automation `EventListEntry.Id`) is shared by
+  both paths, so the pixtool CSV is the oracle for L2 event atoms. Atoms re-verify the name; a
+  marker name alone is never an identity (pixtool documents `--marker` as undefined across queues).
 - `ResourceKey` = `CaptureKey` + API object ID (+ subresource where relevant).
 - `TimingKey` = `CaptureKey` + table + row identity from SQLite; counter IDs are per capture and
   are never hardcoded.
@@ -44,18 +45,21 @@ Each row has exactly one status:
 | Layer | Families | Target | Verified |
 |---|---:|---:|---:|
 | X — acquisition | 4 | 4 | 0 |
-| G0 — GPU capture, official slice | 8 | 8 | 0 |
+| G0 — GPU capture, official slice | 8 | 8 | 2 |
 | G1 — event structure | 5 | 5 | 0 |
 | G2 — state at event | 8 | 8 | 0 |
-| G3 — resources | 8 | 8 | 0 |
+| G3 — resources | 8 | 8 | 1 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
 | G7 — editing and visualizers | 2 | 1 | 0 |
-| T — timing capture | 13 | 12 | 0 |
+| T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **0** |
+| **Total** | **67** | **63** | **8** |
+
+Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2505.30.
+A real game capture is the next closure fixture for the same rows.
 
 ## X — acquisition (effectful; writes captures)
 
@@ -70,14 +74,14 @@ Each row has exactly one status:
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P | `save-event-list --counters --counter-groups --queue-name` | P0 | probe-lead |
+| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P | `save-event-list --counters --counter-groups --queue-name` | P0 | verified (structure, `gpu.events`); counter columns fixture-ready (needs counter permission) |
 | G0.2 | Counters picker | Counter catalog for this capture and adapter | P | `list-counters` | P0 | probe-lead |
-| G0.3 | Screenshot | Capture-time screenshot PNG | P | `save-screenshot` | P0 | probe-lead |
+| G0.3 | Screenshot | Capture-time screenshot PNG | P | `save-screenshot` | P0 | verified (`gpu.screenshot`) |
 | G0.4 | Debug layer replay | Replay validates under debug layer (pass/fail) | P | `run-debug-layer` | P0 | probe-lead |
 | G0.5 | Recapture region | New capture from a Global ID range | P | `recapture-region --start --end` | G0.1 | probe-lead |
 | G0.6 | Export to C++ | Standalone C++ project | P | `export-to-cpp` | P0 | probe-lead |
 | G0.7 | Replay CPU timing | Per-API CPU record time during playback | P | `perform-single-playback --time-cpu` | P0 | probe-lead |
-| G0.8 | Capture info | Capture identity, adapter, OS, producer metadata | L2 | `OpenGpuCaptureFileRequest`, `AdapterInfo`, `FileDetailsView` | P2 | probe-lead |
+| G0.8 | Capture info | Capture identity, adapter, OS, producer metadata | L2 | `OpenGpuCaptureFileRequest`, `AdapterInfo`, `FileDetailsView` | P2 | probe-lead (file identity via `capture.info`; adapter/OS metadata pending) |
 
 ## G1 — event structure
 
@@ -107,7 +111,7 @@ Each row has exactly one status:
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
 | G3.1 | Resources table | Resource inventory and descriptions (format, dims, flags, heap) | L2 | `GpuMemoryResourcesRequest`, `GpuResourceTableView` | G1.3 | probe-lead |
-| G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | probe-lead |
+| G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`) |
 | G3.3 | Resource view (texture) | Any texture subresource at an event | L2 | `PixOpViewTexture` path | G3.1, G1.1 | probe-lead |
 | G3.4 | Buffer view | Buffer bytes with a typed format | L2 | `BufferFormattingRequest`, `RawMemoryRequest`, `PixDataElementRequest` | G3.1, G1.1 | probe-lead |
 | G3.5 | Resource history | Read/write events per resource | L2 | `GpuResourceHistoryRequest` | G3.1, G1.1 | probe-lead |
@@ -155,11 +159,11 @@ Each row has exactly one status:
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| T0.1 | Capture details | Capture facts: start, first reliable, stop | S | `CaptureFacts` | P0 | probe-lead |
-| T0.2 | Process / thread / core lists | Inventory | S | process/thread tables; `ProcessInfoQueryInfo` | T0.1 | probe-lead |
-| T1.1 | Timeline: CPU markers | PIX CPU executions with nesting | S | `PixCpuExecution`, `PixCpuExecutionTimes` | T0.2 | probe-lead |
-| T1.2 | Timeline: GPU queues | GPU executions per API queue | S | `PixGpuExecution` | T0.1 | probe-lead |
-| T1.3 | Metrics / counter lanes | Counter catalog and values | S | `PixCounterInfo`, `PixCounterGroup`, `PixCounters` | T0.1 | probe-lead |
+| T0.1 | Capture details | Capture facts: start, first reliable, stop | S | `CaptureFacts` | P0 | verified (`timing.info`) |
+| T0.2 | Process / thread / core lists | Inventory | S | process/thread tables; `ProcessInfoQueryInfo` | T0.1 | verified (`timing.info`) |
+| T1.1 | Timeline: CPU markers | PIX CPU executions with nesting | S | `PixCpuExecution`, `PixCpuExecutionTimes` | T0.2 | verified (`timing.events`, `timing.executions`) |
+| T1.2 | Timeline: GPU queues | GPU executions per API queue | S | `PixGpuExecution` | T0.1 | verified (`timing.events`, `timing.executions`) |
+| T1.3 | Metrics / counter lanes | Counter catalog and values | S | `PixCounterInfo`, `PixCounterGroup`, `PixCounters` | T0.1 | verified (`timing.counters`; fixture has GPU-memory counters only) |
 | T1.4 | Thread lanes | Context switches, stalls, ready-thread | S / L2 | `ThreadContextSwitchQueryInfo` | T0.2 | probe-lead |
 | T1.5 | Sample tree | CPU samples with resolved callstacks | S + L2 symbols | `CallstackFragmentReader`, `SymbolHandling` | T0.2 | probe-lead |
 | T1.6 | File IO lane | File IO operations | S / L2 | `DirectFileIOReader` | T0.2 | probe-lead |

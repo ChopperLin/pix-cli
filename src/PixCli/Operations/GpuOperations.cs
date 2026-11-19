@@ -1,0 +1,264 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using PixCli.Captures;
+using PixCli.Contracts;
+using PixCli.Host;
+using PixCli.Tools;
+
+namespace PixCli.Operations;
+
+/// <summary>Shared plumbing for GPU-capture atoms backed by pixtool.</summary>
+internal static class GpuPixtool
+{
+    public static readonly ParameterSpec Capture = new("capture", "path", true, "GPU capture (.wpix). Never modified; pixtool works on a run-local copy.");
+    public static readonly ParameterSpec Timeout = new("timeout-seconds", "int", false, "Bound for the pixtool run (open + replay analysis).", "300");
+
+    public sealed class Run : IDisposable
+    {
+        public required CaptureFile Capture { get; init; }
+        public required PixInstallation Install { get; init; }
+        public required string RunDirectory { get; init; }
+        public required string CopyPath { get; init; }
+        public required PixtoolRunner Runner { get; init; }
+        public required TimeSpan Timeout { get; init; }
+
+        public PixtoolCommandLine OpenCapture() => new PixtoolCommandLine().Command("open-capture").Positional(CopyPath);
+
+        public string Artifact(string fileName) => Path.Combine(RunDirectory, fileName);
+
+        /// <summary>Deletes only the exact run-local copy (validated location and length), then checks the original.</summary>
+        public void Dispose()
+        {
+            var copy = new FileInfo(CopyPath);
+            if (copy.Exists
+                && string.Equals(copy.DirectoryName, Path.GetFullPath(RunDirectory), StringComparison.OrdinalIgnoreCase)
+                && copy.Length == Capture.Bytes)
+            {
+                try { copy.Delete(); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            Capture.VerifyUnchanged();
+        }
+    }
+
+    public static Run Prepare(OperationContext context, string operation)
+    {
+        string capturePath = context.Args.Get("capture")
+            ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture is required.",
+                PixCliException.RecoveryAction("describe_operation", $"Run `pix-cli describe {operation}`."));
+        var install = context.AdmittedInstall;
+        var capture = CaptureFile.Identify(capturePath);
+        capture.RequireKind(CaptureKind.GpuCapture, operation);
+        context.Provenance["capture"] = capture.ToKey();
+
+        string runDir = context.Workspace.CreateRunDirectory(operation);
+        context.Provenance["runDirectory"] = runDir;
+        string copy = capture.CopyToRunDirectory(runDir);
+        return new Run
+        {
+            Capture = capture,
+            Install = install,
+            RunDirectory = runDir,
+            CopyPath = copy,
+            Runner = new PixtoolRunner(install, runDir),
+            Timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
+        };
+    }
+
+    public static IEnumerable<string> SplitList(string? value) =>
+        (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+}
+
+/// <summary>G0.1: event list (tree via parent index), optionally with counter columns.</summary>
+internal sealed class GpuEventsOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.events",
+        "Event list of a GPU capture: index, parent, name, Global ID, depth; optional counter columns. Paged.",
+        "atom", "writesLocalArtifacts", "pixtool",
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("queue-name", "string", false, "Queue whose event list to read. Default: pixtool's default queue."),
+            new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
+            new ParameterSpec("parent", "int", false, "Only direct children of this event index (-1 for roots)."),
+            new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items (have a Global ID); false: only the others."),
+            new ParameterSpec("counters", "list", false, "Comma-separated counter name patterns ('*' wildcard). Needs counter permissions."),
+            new ParameterSpec("counter-groups", "list", false, "Comma-separated counter group patterns, e.g. D3D*."),
+            Page.CursorParameter,
+            Page.LimitParameter,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G0.1" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        var page = Page.From(context);
+        string? queue = context.Args.Get("queue-name");
+        var counters = GpuPixtool.SplitList(context.Args.Get("counters")).ToList();
+        var groups = GpuPixtool.SplitList(context.Args.Get("counter-groups")).ToList();
+        bool wantsCounters = counters.Count > 0 || groups.Count > 0;
+
+        string csvText;
+        string cacheState;
+        using (var run = GpuPixtool.Prepare(context, Spec.Name))
+        {
+            string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-events", run.Capture.Sha256,
+                run.Install.Admission!.Profile, "queue-" + Uri.EscapeDataString(queue ?? "default") + ".csv");
+            if (!wantsCounters && File.Exists(cachePath))
+            {
+                csvText = File.ReadAllText(cachePath);
+                cacheState = "hit";
+            }
+            else
+            {
+                string csvPath = run.Artifact("events.csv");
+                var cmd = run.OpenCapture().Command("save-event-list").Positional(csvPath);
+                if (queue != null) cmd.Option("queue-name", queue);
+                foreach (var c in counters) cmd.Option("counters", c);
+                foreach (var g in groups) cmd.Option("counter-groups", g);
+                var inv = run.Runner.RunChecked("save-event-list", cmd, run.Timeout);
+                if (!File.Exists(csvPath))
+                    throw new PixCliException(ErrorCodes.ArtifactInvalid, "pixtool reported success but wrote no event list.", null, new JsonObject { ["invocation"] = inv.ToJson() });
+                csvText = File.ReadAllText(csvPath);
+                cacheState = wantsCounters ? "bypassed (counters are measured per replay)" : "miss";
+                if (!wantsCounters)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+                    File.Copy(csvPath, cachePath, overwrite: true);
+                }
+            }
+        }
+        context.Provenance["cache"] = cacheState;
+
+        var all = EventListCsv.Parse(csvText);
+        IEnumerable<GpuEvent> filtered = all;
+        if (context.Args.Get("name-contains") is { } nc)
+            filtered = filtered.Where(e => e.Name.Contains(nc, StringComparison.OrdinalIgnoreCase));
+        if (context.Args.Get("parent") is { } ps)
+        {
+            int parent = int.TryParse(ps, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int p) && p >= -1
+                ? p : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--parent must be an event index or -1, got '{ps}'.");
+            filtered = filtered.Where(e => e.Parent == parent);
+        }
+        if (context.Args.Get("has-global-id") is { } hg)
+        {
+            bool want = bool.TryParse(hg, out bool b) ? b : throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--has-global-id must be true or false.");
+            filtered = filtered.Where(e => e.GlobalId.HasValue == want);
+        }
+        var list = filtered.ToList();
+
+        var result = page.Apply(list, e => e.ToJson(includePath: context.Detail), "events");
+        result["queue"] = queue ?? "default";
+        result["eventCountAll"] = all.Count;
+        result["counterColumns"] = all.Count > 0 ? all[0].Counters.Count : 0;
+        result["keyNote"] = "Event identity is index + name; globalId exists only for GPU work items. Use globalId with gpu.export-target.";
+        return result;
+    }
+}
+
+/// <summary>G0.3: the screenshot stored in the capture.</summary>
+internal sealed class GpuScreenshotOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.screenshot", "Save the capture-time screenshot as PNG in the run directory.",
+        "atom", "writesLocalArtifacts", "pixtool",
+        new[] { GpuPixtool.Capture, GpuPixtool.Timeout },
+        new[] { "G0.3" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        string png = run.Artifact("screenshot.png");
+        run.Runner.RunChecked("save-screenshot", run.OpenCapture().Command("save-screenshot").Positional(png), run.Timeout);
+        return new JsonObject { ["artifact"] = PngInfo.Validate(png) };
+    }
+}
+
+/// <summary>G3.2: a render target or depth buffer as bound at one GPU work item, as PNG.</summary>
+internal sealed class GpuExportTargetOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.export-target",
+        "Replay to one GPU work item (by Global ID) and save its render target (rtvN) or a depth visualization as PNG.",
+        "atom", "writesLocalArtifacts", "pixtool",
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("global-id", "int", true, "Global ID of the GPU work item (from gpu.events)."),
+            new ParameterSpec("target", "string", false, "rtv0..rtv7, or depth (a visual representation, not raw depth values).", "rtv0"),
+            GpuPixtool.Timeout,
+        },
+        new[] { "G3.2" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        long globalId = context.GetInt("global-id", -1, 0, int.MaxValue);
+        if (globalId < 0) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--global-id is required.");
+        string target = context.Args.Get("target") ?? "rtv0";
+        bool depth = target == "depth";
+        int rtv = 0;
+        if (!depth && !(target.StartsWith("rtv", StringComparison.Ordinal)
+                        && int.TryParse(target.AsSpan(3), NumberStyles.None, CultureInfo.InvariantCulture, out rtv) && rtv is >= 0 and <= 7))
+        {
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--target must be rtv0..rtv7 or depth, got '{target}'.");
+        }
+
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        string csvPath = run.Artifact("events.csv");
+        string png = run.Artifact($"gid{globalId}-{target}.png");
+        var cmd = run.OpenCapture()
+            .Command("save-event-list").Positional(csvPath)
+            .Command("save-resource").Positional(png)
+            .Option("global-id", globalId.ToString(CultureInfo.InvariantCulture));
+        if (depth) cmd.Flag("depth");
+        else cmd.Option("rtv", rtv.ToString(CultureInfo.InvariantCulture));
+
+        PixCliException? failure = null;
+        try { run.Runner.RunChecked("save-resource", cmd, run.Timeout); }
+        catch (PixCliException ex) { failure = ex; }
+
+        // The event list is written before save-resource runs; use it to resolve the exact event.
+        GpuEvent? ev = File.Exists(csvPath) ? EventListCsv.Parse(File.ReadAllText(csvPath)).FirstOrDefault(e => e.GlobalId == globalId) : null;
+        if (ev == null && File.Exists(csvPath))
+        {
+            throw new PixCliException(ErrorCodes.EventNotFound, $"No event with Global ID {globalId} in this capture.",
+                PixCliException.RecoveryAction("list_events", "Run gpu.events --has-global-id true to list GPU work items."));
+        }
+        if (failure != null) throw failure;
+
+        return new JsonObject
+        {
+            ["event"] = ev!.ToJson(includePath: true),
+            ["target"] = target,
+            ["artifact"] = PngInfo.Validate(png),
+            ["note"] = depth ? "Depth PNG is PIX's visual representation, not raw depth values." : null,
+        };
+    }
+}
+
+/// <summary>Capture identity without starting PIX.</summary>
+internal sealed class CaptureInfoOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "capture.info", "Identity of a capture file (path, size, SHA-256, container kind). Starts no PIX process.",
+        "atom", "none", "cli",
+        new[] { new ParameterSpec("capture", "path", true, "Capture file (.wpix).") },
+        new[] { "G0.8 (partial)", "T0.1 (partial)" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        string path = context.Args.Get("capture") ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture is required.");
+        var capture = CaptureFile.Identify(path);
+        context.Provenance["capture"] = capture.ToKey();
+        return new JsonObject
+        {
+            ["capture"] = capture.ToKey(),
+            ["next"] = capture.Kind switch
+            {
+                CaptureKind.GpuCapture => "Use gpu.* operations (start with gpu.events).",
+                CaptureKind.SqliteCapture => "Use timing.* operations (start with timing.info).",
+                _ => "No pix-cli operations support this container kind yet.",
+            },
+        };
+    }
+}

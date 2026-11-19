@@ -1,0 +1,67 @@
+# d3d12-fixture: deterministic oracle app
+
+A tiny D3D12 app that renders the same frame every time, so every capture of it has exact
+expected answers. Source is committed; builds and captures stay under `.local/`.
+
+## Build
+
+```powershell
+pwsh scripts/get-winpixeventruntime.ps1          # optional: CPU + GPU PIX markers (accepts its license)
+cmake -S fixtures/d3d12-fixture -B .local/build/d3d12-fixture -G "Visual Studio 17 2022" -A x64
+cmake --build .local/build/d3d12-fixture --config Release
+```
+
+## Capture
+
+pixtool parses its own command line: values with `=` or a leading `--` must be quoted as
+`--opt="value"`, so the app also reads `FIXTURE_FRAMES` / `FIXTURE_SECONDS` from the environment.
+
+```powershell
+$px = "C:\Program Files\Microsoft PIX\2505.30\pixtool.exe"
+$exe = ".\.local\build\d3d12-fixture\Release\d3d12-fixture.exe"
+# GPU capture (~21 KB, ~1.5 s)
+& $px launch $exe --setenv="FIXTURE_SECONDS=40" take-capture --frames=1 save-capture .\.local\fixtures\fixture-gpu.wpix
+# Timing capture (~17 MB, ~7 s)
+& $px launch $exe --timing --setenv="FIXTURE_SECONDS=15" take-new-timing-capture .\.local\fixtures\fixture-timing.wpix --duration=3000
+```
+
+## Oracle
+
+**Frame structure** (GPU markers; one queue `FixtureDirectQueue`):
+
+```
+Frame
+  ComputePass     SetComputeRootSignature, SetPipelineState, SetComputeRootDescriptorTable,
+                  SetComputeRoot32BitConstant, Dispatch(1,1,1) [GID 2], ResourceBarrier(UAV) [GID 3]
+  OffscreenPass   ClearRenderTargetView [GID 4], ClearDepthStencilView [GID 5], OM/RS/root/IA setup,
+                  DrawInstanced(3,1,0,0) [GID 6]
+  PresentCopy     ResourceBarrier [7], CopyResource [8], ResourceBarrier [9]
+Signal [1] ... Signal [10], Present [11]
+```
+
+pixtool event list: 34 rows (indices 0..33), 11 with a Global ID.
+
+**CPU markers** (WinPixEventRuntime): `CpuFrame` (level 0) containing `RecordComputePass`,
+`RecordOffscreenPass`, `RecordPresentCopy`, `Present` (level 1).
+
+**Resources** (debug names): `FixtureOffscreenRT` 256×256 R8G8B8A8_UNORM, `FixtureDepth` 256×256
+D32_FLOAT, `FixtureCheckerTex` 64×64 R8G8B8A8_UNORM, `FixtureTriangleVB` (3 × float3+float2),
+`FixtureConstants` (256 B), `FixtureComputeOut` (64 × uint, structured UAV),
+`FixtureBackBuffer0/1`, heaps `FixtureRtvHeap`/`FixtureDsvHeap`/`FixtureSrvUavHeap`,
+`FixtureRootSignature`, `FixtureTrianglePSO`, `FixtureComputePSO`.
+
+**Values**
+
+| Fact | Expected |
+|---|---|
+| Clear colour of `FixtureOffscreenRT` | (0.1, 0.2, 0.3, 1.0) → RGBA8 (25–26, 51, 76–77, 255) |
+| Depth clear / triangle depth | 1.0 / 0.5 |
+| Triangle vertices (pos, uv) | (-0.5,-0.5,0.5 \| 0,1), (0,0.5,0.5 \| 0.5,0), (0.5,-0.5,0.5 \| 1,1) |
+| `FixtureConstants` | tint (1.0, 0.5, 0.25, 1.0), offset (0,0,0,0) |
+| Checker texel (x, y) | white (255,255,255,255) if (x/8 + y/8) even, else blue (0,0,255,255) |
+| Shaded pixel | checker × tint: orange (255,127,64,255) or navy (0,0,64,255) |
+| `FixtureComputeOut[i]` after Dispatch | i × 2, i in [0, 64) (root constant `multiplier` = 2) |
+| Sampler | point, clamp (static, s0) |
+| Rasterizer / depth | cull none, depth LESS, write all |
+
+Unorm rounding may differ by 1 from exact arithmetic (observed 25 for 0.1×255 = 25.5); compare with ±1.

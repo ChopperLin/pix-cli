@@ -7,3 +7,7 @@ obj/
 # Local fixtures, run artifacts, decompiled PIX code: never commit
 .local/
 *.wpix
+
+# User-supplied captures and archives (multi-GB): never commit
+files/
+*.7z
