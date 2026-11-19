@@ -28,6 +28,7 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.state` | PIX API | pipeline state at a draw/dispatch: PSO description, root signature, shaders, bound views with registers and resources |
 | `gpu.replay-check` | PIX API | can this machine replay the capture: PIX's incompatibility verdict, capture vs analysis GPU/driver, adapters, start time |
 | `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission) |
+| `gpu.counters` | PIX API | GPU counter catalog on the analysis adapter: id, name, description, data type, groups (starts an analysis; collects nothing) |
 | `gpu.shader` | PIX API (replays by default) | shader code at a draw/dispatch per stage: entry point, target, HLSL source / IL / ISA where PIX provides it |
 | `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values, PNG |
 | `gpu.resource-history` | PIX API | work items that use one resource: barriers/copies naming it (with states), draws/dispatches binding it (view, stage, register), reconciled against PIX's binding list; no replay |

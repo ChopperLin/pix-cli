@@ -305,6 +305,12 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   resource; `GetD3D12Resource` throws InvalidCastException for some bound CBVs (7,175 views on
   DLSSRR-OFF, counted as unknown). Game scan: 3,203 work items, 18 s (texture) to 76 s
   (scratch buffer with 788 uses).
+- Counter catalog (G0.2): `IPixGpuCaptureAnalysis::GetGpuCounters` needs a started analysis
+  but no counter permission. Fixture on the RTX 5080: 3,176 counters (ids 50004..103153, unique),
+  30 groups covering all of them; names equal pixtool `list-counters` in order, which adds four
+  timing columns (EOP/TOP start and duration) served by `CollectTiming` in the API.
+  `GetDataType` returns 7 for every counter, not a documented `PIX_FORMAT_SPECIFIER_TYPE`
+  combination; pix-cli reports it raw. Group descriptions are empty.
 
 ## Replay environment (2026-11-19)
 
