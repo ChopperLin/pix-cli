@@ -32,6 +32,11 @@ public static class ErrorCodes
     public const string ApiHostTimeout = "api_host.timeout";
     public const string ApiHostCrashed = "api_host.crashed";
     public const string ApiHostFailed = "api_host.failed";
+    public const string L2Timeout = "l2.timeout";
+    public const string L2StartupFailed = "l2.startup_failed";
+    public const string L2UnexpectedShape = "l2.unexpected_shape";
+    public const string L2RequestFailed = "l2.request_failed";
+    public const string ResourceNotTexture = "resource.not_texture";
     public const string EventNotFound = "event.not_found";
     public const string EventNameMismatch = "event.name_mismatch";
     public const string StateUnavailable = "state.unavailable";

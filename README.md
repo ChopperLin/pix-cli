@@ -4,8 +4,8 @@ Agent-facing fact retrieval CLI for PIX on Windows captures. The goal is parity 
 GUI shows, delivered as semantic atoms with one versioned JSON result per call.
 
 Data paths, cheapest first: documented `pixtool.exe`, timing-capture SQLite (`PixStorage.dll`),
-the official PIX API SDK (2610.28+), then PIX's own managed request types hosted headless in a
-separate process (unsupported, exact-build pinned). Admitted host: PIX on Windows **2610.28**
+the official PIX API SDK (2610.28+), then PIX's own engine requests hosted headless in a
+separate process (`pix-l2-host`; unsupported, exact-build pinned, labelled `pix-l2`). Admitted host: PIX on Windows **2610.28**
 (`WinPIX_release_2610.28001`) only. GPU captures from older PIX builds must first be migrated
 with `capture.upgrade`.
 
@@ -32,6 +32,7 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.shader` | PIX API (replays by default) | shader code at a draw/dispatch per stage: entry point, target, HLSL source / IL / ISA where PIX provides it |
 | `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values (incl. BC1–BC7), PNG (RGBA8/BGRA8, BC1–BC5/BC7) |
 | `gpu.resource-history` | PIX API | work items that use one resource: barriers/copies naming it (with states), draws/dispatches binding it (view, stage, register), reconciled against PIX's binding list; no replay |
+| `gpu.pixel-history` | PIX L2 (internal request, build-pinned) | pixel history of texels: each recreation/clear/draw/copy/resolve with Global ID and event, decoded before/after value, stage, kill reason |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |

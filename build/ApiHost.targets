@@ -19,4 +19,20 @@
     </ItemGroup>
     <Copy SourceFiles="@(_PixApiHostFiles)" DestinationFolder="$(OutDir)api-host\%(RecursiveDir)" SkipUnchangedFiles="true" />
   </Target>
+  <!-- Same for src/PixL2Host (L2: PIX internal engine requests), copied to $(OutDir)l2-host\. -->
+  <PropertyGroup>
+    <PixL2HostProject>$(MSBuildThisFileDirectory)..\src\PixL2Host\PixL2Host.csproj</PixL2HostProject>
+  </PropertyGroup>
+  <Target Name="BuildAndCopyPixL2Host" AfterTargets="Build">
+    <MSBuild Projects="$(PixL2HostProject)" Targets="Build" Properties="Configuration=$(Configuration);Platform=AnyCPU">
+      <Output TaskParameter="TargetOutputs" ItemName="_PixL2HostOutput" />
+    </MSBuild>
+    <PropertyGroup>
+      <_PixL2HostDir>@(_PixL2HostOutput->'%(RootDir)%(Directory)')</_PixL2HostDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PixL2HostFiles Include="$(_PixL2HostDir)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PixL2HostFiles)" DestinationFolder="$(OutDir)l2-host\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

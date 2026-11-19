@@ -67,6 +67,8 @@ public sealed partial class PixtoolRunner
         string raw = full.Build() + " " + command.Build();
         var display = full.Display.Concat(command.Display).ToList();
 
+        // Any pixtool chain that opens a capture may start a PIX analysis: serialize it with the hosts.
+        using var gate = command.Display.Contains("open-capture") ? AnalysisGate.Acquire(timeout) : null;
         var result = BoundedProcess.RunRaw(install.PixtoolPath, raw, runDirectory, label, timeout);
         var invocation = new Invocation(result, logPath, display);
         if (result.TimedOut)

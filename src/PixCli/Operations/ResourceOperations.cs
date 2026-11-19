@@ -139,7 +139,7 @@ internal sealed class GpuResourceOperation : IOperation
             new JsonObject { ["candidates"] = new JsonArray(matches.Take(20).Select(m => (JsonNode)JsonValue.Create(m!["apiObjectId"]!.GetValue<ulong>())!).ToArray()) });
     }
 
-    private static List<(int X, int Y)> ParsePixels(string? spec)
+    internal static List<(int X, int Y)> ParsePixels(string? spec)
     {
         var list = new List<(int, int)>();
         if (string.IsNullOrWhiteSpace(spec)) return list;

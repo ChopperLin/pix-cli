@@ -54,6 +54,8 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     untitled new capture): hand PIX only a run-local copy, never the caller's file. This copy
     rule holds for every path and build: 2610.28 migration and timing `ResolveSymbols` also write.
     pixtool command lines are built with `PixtoolCommandLine` (quoted `--opt="value"` form).
+    One PIX analysis per machine covers pix-api-host, pix-l2-host (`src/PixL2Host`, which takes the
+    lock before PIX starts) and every pixtool chain that opens a capture (`AnalysisGate`).
 14. **Decompiled PIX code stays out of the repo.** Decompile only into a scratch or `.local/`
     directory; commit findings and our own code, never PIX source or binaries.
 15. **Fixtures close rows.** A matrix row becomes `verified` only with a real fixture, exact build

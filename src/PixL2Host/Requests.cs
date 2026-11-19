@@ -1,0 +1,28 @@
+using System;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text.Json.Nodes;
+
+namespace PixL2Host;
+
+/// <summary>Request dispatch. Holds no PIX types itself: they are JIT-bound only inside the handlers.</summary>
+internal static class Requests
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static JsonObject Execute(JsonObject request)
+    {
+        string op = request["op"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.op is required.");
+        string capture = request["capture"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.capture is required.");
+        if (!Path.IsPathFullyQualified(capture)) throw new HostException("host.usage", "request.capture must be an absolute path.");
+        if (!File.Exists(capture)) throw new HostException("capture.not_found", $"No file at {capture}.");
+        var timeout = TimeSpan.FromMilliseconds(request["stepTimeoutMs"]?.GetValue<int>() ?? 300_000);
+        bool ignore = request["ignoreIncompatibilities"]?.GetValue<bool>() ?? false;
+        int lockMs = request["analysisLockTimeoutMs"]?.GetValue<int>() ?? 15 * 60 * 1000;
+
+        return op switch
+        {
+            "gpu.pixel-history" => PixelHistory.Run(capture, request, timeout, ignore, lockMs),
+            _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
+        };
+    }
+}

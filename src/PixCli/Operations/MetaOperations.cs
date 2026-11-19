@@ -25,6 +25,7 @@ public static class OperationCatalog
         new GpuResourceOperation(),
         new GpuResourceHistoryOperation(),
         new GpuCountersOperation(),
+        new GpuPixelHistoryOperation(),
         new GpuShaderOperation(),
         new GpuResourcesOperation(),
         new GpuObjectsOperation(),

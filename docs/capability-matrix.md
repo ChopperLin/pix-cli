@@ -52,7 +52,7 @@ Each row has exactly one status:
 | G0 — GPU capture, official slice | 8 | 8 | 4 |
 | G1 — event structure | 5 | 5 | 2 |
 | G2 — state at event | 8 | 8 | 5 |
-| G3 — resources | 8 | 8 | 6 |
+| G3 — resources | 8 | 8 | 7 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
@@ -60,7 +60,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **22** |
+| **Total** | **67** | **63** | **23** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -122,7 +122,7 @@ GPU/driver (see survey).
 | G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | verified, partial (`gpu.resource`: raw buffer bytes; fixture UAV = i*2; typed formatting is the caller's) |
 | G3.5 | Resource history | Events that use a resource | API (partial) | Scan of every GPU work item: `ApiCallData` parameters naming `obj#<id>` + `GetProgramState` → `GetResourceViews` → resource; oracle: `IPixD3D12Resource::GetViews` → `GetBindings` (its `GetEvent` sets only the marker name on 2610.28) | G3.1, G1.1, G2.2 | verified, partial (`gpu.resource-history`: fixture all 7 resources equal main.cpp, PIX binding count reconciled; DLSSRR-OFF CloudCoverage_30 3/3, CloudShadow 15/15, scratch buffer 788/788 bindings over 3,203 work items; RTV/DSV clears name a descriptor and stay explicit unmatched candidates) |
 | G3.6 | Pixel inspector | Pixel value at a coordinate | W over API | decode G3.3 texture bytes at (x, y) | G3.3 | verified (`gpu.resource --pixel`: texel decode for common DXGI formats and BC1–BC7 (BC4/BC5 SNORM as floats in [-1, 1], BC6H as half floats, _SRGB not linearised); unsupported formats and typeless BC4/BC5/BC6H are explicit. BC7_UNORM_SRGB CloudCoverage_30 1024×1024 from DLSSRR-OFF draw 347 equals Pillow 12.1.1 for all 1,048,576 pixels (decode and PNG); random blocks equal Pillow for BC7 modes 0–7, BC1 (incl. punch-through), BC2, BC3, BC4, BC5; BC4/BC5 SNORM equal the float spec formula (≤ 1.2e-7); BC6H UF16/SF16 all 14 modes bit-exact against a spec reference that, with Pillow's two deviations switched on, equals Pillow) |
-| G3.7 | Pixel history | Per-pixel modification records and kill reasons | L2 | `PixelAddressRequest`, `PixOpGetPixelHistory` | G3.6 | probe-lead (L2 proven on 2610.28 by `tools/probes/pix-l2-probe`: `PIX_OP_GET_PIXEL_HISTORY` equals the fixture oracle and, on DLSSRR-OFF, the PIX API texture bytes before/after draw 347; no product atom yet) |
+| G3.7 | Pixel history | Per-pixel modification records and kill reasons | L2 | `PIX_OP_GET_PIXEL_HISTORY` (`PixOpGetPixelHistory` → `PixelHistoryHeader` + `PixelModificationRecord[]`); engine id from `PIX_OP_PREFETCH_ALL_RESOURCES` (`PixGpuResourceDesc.ApiRef`) | G3.6 | verified (`gpu.pixel-history`, L2 via `src/PixL2Host`, pinned to 2610.28: fixture RT (128,128) recreation → Clear GID 4 (25,51,76,255) → Draw GID 6 (255,127,64,255), (5,5) clear only; DLSSRR-OFF CloudShadow (251,5) Draw 347 before/after byte-identical to the PIX API texture bytes; several engine ids per resource are checked for equal answers) |
 | G3.8 | Memory / heaps timeline | Heaps, placement, aliasing, residency | API (partial) / L2 | `IPixD3D12Heap`, `GetHeapOffset`, `IPixTileMappings`; residency/aliasing: `GpuMemoryResourceBindingsRequest` | G3.1 | probe-lead |
 
 ## G4 — geometry and shader execution

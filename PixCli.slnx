@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/PixApiHost/PixApiHost.csproj" />
     <Project Path="src/PixCli/PixCli.csproj" />
+    <Project Path="src/PixL2Host/PixL2Host.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/PixCli.Tests/PixCli.Tests.csproj" />

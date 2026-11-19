@@ -405,4 +405,12 @@ through PIX's own document path, start analysis and issue a GUI-only engine requ
     unchanged (2,763 texels change), has RECREATION only. Each request ~1.5 s on the game.
 - Every run (2 fixture, 2 game) shut down cleanly: no `WinPix*` process left, game end to end
   ~43 s including a 3.3 GB copy.
-
+- **Productised as `src/PixL2Host` + `gpu.pixel-history`.** One request per bounded process,
+  request/response files (schema `pix-l2-host/0.1`), `--expect-build` checked against the build
+  tag of `Microsoft.PIX.UI.dll`, `Microsoft.PIX.Core.dll` and `WinPixEngineHost.exe`
+  (`Microsoft.PIX.Engine.Typedefs.dll` has no version resource and is recorded by SHA-256).
+  The host needs culture data: with `InvariantGlobalization` PIX's `EventColor` type initializer
+  throws at startup. Fixture end to end 3.6 s in the host, game ~51 s through pix-cli.
+- Every pixtool chain that opens a capture now takes the same machine-wide analysis lock as the
+  two hosts: with only the hosts gated, a pixtool replay in a parallel test still overlapped a
+  PIX API analysis and the counter catalog came back as 3,235.

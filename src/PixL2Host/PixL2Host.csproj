@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    pix-l2-host: one-request-per-process host for PIX's internal engine requests (L2:
+    unsupported, pinned to the exact admitted PIX build). It runs PIX headless in-process, opens
+    the caller's run-local capture copy through PIX's own document path, starts analysis and
+    sends one engine request. pix-cli starts it bounded (timeout + job object), so a crash, hang
+    or dialog inside PIX never takes down the CLI (AGENTS.md rule 8).
+    PIX assemblies are referenced from the install at compile time only (Private=false) and loaded
+    from the pix-dir at run time; they are never copied or redistributed.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>pix-l2-host</AssemblyName>
+    <RootNamespace>PixL2Host</RootNamespace>
+    <Version>0.1.0</Version>
+    <!-- PIX's types carry no nullable annotations. -->
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8625;CS8629</NoWarn>
+    <PixInstallDir Condition="'$(PixInstallDir)' == ''">C:\Program Files\Microsoft PIX\2610.28</PixInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.PIX.UI"><HintPath>$(PixInstallDir)\Microsoft.PIX.UI.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.Core"><HintPath>$(PixInstallDir)\Microsoft.PIX.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.TimingCaptures"><HintPath>$(PixInstallDir)\Microsoft.PIX.TimingCaptures.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.Engine.Typedefs"><HintPath>$(PixInstallDir)\Microsoft.PIX.Engine.Typedefs.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="CommunityToolkit.Mvvm"><HintPath>$(PixInstallDir)\CommunityToolkit.Mvvm.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>
