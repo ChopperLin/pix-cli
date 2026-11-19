@@ -35,7 +35,7 @@ Later:    D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits (needs a 
 | P1 | **First slice verified on the fixture:** `capture.info`, `gpu.events` (G0.1 structure), `gpu.screenshot` (G0.3), `gpu.export-target` (G3.2). Counter columns blocked by missing counter permission on this machine. Remaining: X1–X4 acquisition atoms, G0.2, G0.4–G0.7, G5.3. |
 | P1-T | **Verified on the fixture:** `timing.info`, `timing.events`, `timing.executions`, `timing.counters` (T0.1, T0.2, T1.1–T1.3). |
 | P2 | **Gate passed on the fixture:** headless host opens a run-local copy, analyses it and returns the same 34 events as pixtool. Next: productize the host as a separate bounded process and start P3. |
-| Game capture | Pending: `files/dlssrr-pix.7z` (5.1 GB) is still being copied; it will close the same rows on real content. |
+| Game capture | **Blocked on host version.** `DLSSRR-OFF/ON.wpix` were written by a newer PIX (format 3) and 2505.30 refuses them. Next: install the PIX build that wrote them (likely 2610.28), admit that exact build, survey its official PIX API SDK, then re-run the verified rows on both hosts. |
 
 43 tests pass (unit + fixture oracle).
 

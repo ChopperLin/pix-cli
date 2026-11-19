@@ -29,12 +29,20 @@ public sealed class CaptureFile
     public required CaptureKind Kind { get; init; }
     public required DateTime LastWriteUtc { get; init; }
 
+    /// <summary>
+    /// GPU captures only: the uint32 at offset 68 of the GFXA header. Observed values: 2 for
+    /// captures written by PIX 2505.30, 3 for captures from a newer PIX (2610.28 announced a new
+    /// GPU capture format). Interpretation is empirical, not documented.
+    /// </summary>
+    public uint? GpuFormatVersion { get; init; }
+
     public JsonObject ToKey() => new()
     {
         ["path"] = Path,
         ["bytes"] = Bytes,
         ["sha256"] = Sha256,
         ["kind"] = KindName(Kind),
+        ["gpuFormatVersion"] = GpuFormatVersion,
     };
 
     public static string KindName(CaptureKind kind) => kind switch
@@ -56,17 +64,19 @@ public sealed class CaptureFile
         }
         var info = new FileInfo(full);
         using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.Read);
-        var head = new byte[16];
+        var head = new byte[72];
         int read = stream.Read(head, 0, head.Length);
         stream.Position = 0;
         string sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        var kind = Classify(head.AsSpan(0, read));
         return new CaptureFile
         {
             Path = full,
             Bytes = info.Length,
             Sha256 = sha,
-            Kind = Classify(head.AsSpan(0, read)),
+            Kind = kind,
             LastWriteUtc = info.LastWriteTimeUtc,
+            GpuFormatVersion = kind == CaptureKind.GpuCapture && read >= 72 ? BitConverter.ToUInt32(head, 68) : null,
         };
     }
 

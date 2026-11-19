@@ -19,6 +19,7 @@ public static class ErrorCodes
     public const string CounterPermissionMissing = "pix.counter_permission_missing";
     public const string CaptureNotFound = "capture.not_found";
     public const string CaptureWrongKind = "capture.wrong_kind";
+    public const string CaptureNewerThanHost = "capture.newer_than_host";
     public const string EventNotFound = "event.not_found";
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";

@@ -141,3 +141,19 @@ Nsight Graphics is a Qt app with no report SDK, so NSightAnalyzer injects a QGen
 reads Qt item models. PIX is managed .NET: its request types can be called from our own (isolated)
 process without injection or UI selection, and requests already take semantic arguments
 (event Global ID, resource ID). The version-pinning and fail-closed discipline still applies.
+
+## Game capture and PIX 2610.28 (2026-11-19)
+
+- User capture `DLSSRR-OFF.wpix` / `DLSSRR-ON.wpix` (3.3 / 3.4 GB, DLSS Ray Reconstruction off/on)
+  cannot be opened by 2505.30: `open-capture failed … (E_PIX_NEWER_FILE_VERSION)`. pix-cli now maps
+  this to `capture.newer_than_host`.
+- The GFXA header uint32 at offset 68 is `2` for 2505.30 captures and `3` for these; no PIX
+  version string is stored in the file. `capture.info` reports it as `gpuFormatVersion` (empirical).
+- [PIX 2610.28](https://devblogs.microsoft.com/pix/pix-2610-28/) (latest main release) announces a
+  new GPU capture file format, and moves the **PIX API SDK** into the main release: native headers,
+  `PixApi.lib`/`pixapi.dll`, C# extension assemblies, API documentation; capture documents, device
+  connections, DirectX dump analysis, shader profiling; Python via pythonnet. It also ships
+  `PixTimingCapturesMcp.exe` (MCP server for timing captures) and new pixtool timing options.
+  It notes that migration can modify capture files, so run-local copies stay mandatory.
+- Consequence: the admitted host must move to the exact build that wrote the user's captures, and
+  the official PIX API must be surveyed before any further L2 probing (rule 1: reuse before probing).

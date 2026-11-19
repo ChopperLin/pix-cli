@@ -100,6 +100,14 @@ public sealed partial class PixtoolRunner
             throw new PixCliException(ErrorCodes.PixtoolFailed, "pixtool exited but left child processes behind (terminated with its job).",
                 PixCliException.RecoveryAction("inspect_run_directory", inv.Process.StdoutPath), details);
         }
+        if (output.Contains("E_PIX_NEWER_FILE_VERSION", StringComparison.Ordinal))
+        {
+            throw new PixCliException(ErrorCodes.CaptureNewerThanHost,
+                "The capture was written by a newer PIX than the admitted host and cannot be opened.",
+                PixCliException.RecoveryAction("use_matching_pix",
+                    "Install the PIX version that wrote the capture side by side, then pass its directory with --pix-dir once that exact build is admitted. capture.info reports the container format version."),
+                details);
+        }
         if (output.Contains("E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS", StringComparison.Ordinal))
         {
             throw new PixCliException(ErrorCodes.CounterPermissionMissing,
