@@ -30,7 +30,7 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission) |
 | `gpu.counters` | PIX API | GPU counter catalog on the analysis adapter: id, name, description, data type, groups (starts an analysis; collects nothing) |
 | `gpu.shader` | PIX API (replays by default) | shader code at a draw/dispatch per stage: entry point, target, HLSL source / IL / ISA where PIX provides it |
-| `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values, PNG |
+| `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values (incl. BC1–BC7), PNG (RGBA8/BGRA8, BC1–BC5/BC7) |
 | `gpu.resource-history` | PIX API | work items that use one resource: barriers/copies naming it (with states), draws/dispatches binding it (view, stage, register), reconciled against PIX's binding list; no replay |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |

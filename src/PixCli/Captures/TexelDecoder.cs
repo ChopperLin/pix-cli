@@ -6,6 +6,9 @@ namespace PixCli.Captures;
 
 /// <summary>
 /// Decodes one texel of common DXGI formats from a subresource read back by the PIX API.
+/// Block-compressed BC1–BC7 go through <see cref="BcDecoder"/>; for those, rowPitch is the byte
+/// pitch of one row of 4×4 blocks (as in the D3D12 placed footprint). _SRGB formats return the
+/// stored values (no linearisation), for uncompressed and BC formats alike.
 /// Unsupported formats are an explicit state, never a guess.
 /// </summary>
 public static class TexelDecoder
@@ -63,6 +66,8 @@ public static class TexelDecoder
 
     public static JsonObject Decode(ReadOnlySpan<byte> data, string format, int rowPitch, int x, int y)
     {
+        if (BcDecoder.IsBlockCompressed(format))
+            return DecodeBlockTexel(data, format, rowPitch, x, y);
         var layout = Find(format, out string key);
         if (layout == null)
             return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "decode.unsupported_format", ["format"] = format };
@@ -81,21 +86,155 @@ public static class TexelDecoder
         };
     }
 
-    /// <summary>Writes an 8-bit RGBA PNG for RGBA8/BGRA8 formats; returns false for anything else.</summary>
-    public static bool TryWritePng(ReadOnlySpan<byte> data, string format, int width, int height, int rowPitch, string path)
+    /// <summary>The value domain of BC texels in <see cref="Decode"/> output.</summary>
+    private static string Domain(BcKind k) => k switch
     {
-        var layout = Find(format, out string key);
-        if (layout == null || key is not ("R8G8B8A8" or "B8G8R8A8")) return false;
-        var raw = new byte[height * (1 + width * 4)];
-        for (int y = 0; y < height; y++)
-        {
-            int dst = y * (1 + width * 4);
-            raw[dst++] = 0; // filter: none
-            for (int x = 0; x < width; x++)
+        BcKind.BC4Snorm or BcKind.BC5Snorm => "snorm-float", // normalised floats in [-1, 1]
+        BcKind.BC6HUf16 or BcKind.BC6HSf16 => "float16",     // half-precision values as numbers
+        _ => "unorm8",                                       // 0..255
+    };
+
+    private static JsonObject DecodeBlockTexel(ReadOnlySpan<byte> data, string format, int rowPitch, int x, int y)
+    {
+        if (BcDecoder.Parse(format) is not { } kind)
+            return new JsonObject
             {
-                var t = data.Slice(y * rowPitch + x * 4, 4);
-                if (key == "B8G8R8A8") { raw[dst++] = t[2]; raw[dst++] = t[1]; raw[dst++] = t[0]; raw[dst++] = t[3]; }
-                else { raw[dst++] = t[0]; raw[dst++] = t[1]; raw[dst++] = t[2]; raw[dst++] = t[3]; }
+                ["x"] = x, ["y"] = y, ["error"] = "decode.unsupported_format", ["format"] = format,
+                ["note"] = "Typeless BC4/BC5/BC6H: signedness is unknown without a view format.",
+            };
+        int bb = BcDecoder.BlockBytes(kind);
+        long offset = (long)(y / 4) * rowPitch + (long)(x / 4) * bb;
+        if (offset < 0 || offset + bb > data.Length)
+            return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "pixel.out_of_range" };
+        var block = data.Slice((int)offset, bb);
+        int t = (y % 4) * 4 + x % 4, n = BcDecoder.Channels(kind);
+        string[] channels = n switch { 1 => new[] { "r" }, 2 => new[] { "r", "g" }, 3 => new[] { "r", "g", "b" }, _ => new[] { "r", "g", "b", "a" } };
+        JsonArray value;
+        switch (kind)
+        {
+            case BcKind.BC4Snorm or BcKind.BC5Snorm:
+            {
+                Span<float> v = stackalloc float[32];
+                BcDecoder.DecodeSnorm(kind, block, v);
+                var vals = new double[n];
+                for (int c = 0; c < n; c++) vals[c] = v[t * n + c];
+                value = Floats(vals);
+                break;
+            }
+            case BcKind.BC6HUf16 or BcKind.BC6HSf16:
+            {
+                Span<ushort> h = stackalloc ushort[48];
+                BcDecoder.DecodeBc6h(block, kind == BcKind.BC6HSf16, h);
+                var vals = new double[3];
+                for (int c = 0; c < 3; c++) vals[c] = (double)BitConverter.UInt16BitsToHalf(h[t * 3 + c]);
+                value = Floats(vals);
+                break;
+            }
+            default:
+            {
+                Span<byte> rgba = stackalloc byte[64];
+                BcDecoder.DecodeUnorm8(kind, block, rgba);
+                var vals = new JsonNode[n];
+                for (int c = 0; c < n; c++) vals[c] = JsonValue.Create(rgba[t * 4 + c]);
+                value = new JsonArray(vals);
+                break;
+            }
+        }
+        return new JsonObject
+        {
+            ["x"] = x,
+            ["y"] = y,
+            ["layout"] = BcDecoder.Name(kind),
+            ["channels"] = new JsonArray(channels.Select(c => (JsonNode)JsonValue.Create(c)!).ToArray()),
+            ["value"] = value,
+            ["domain"] = Domain(kind),
+            ["block"] = new JsonObject { ["x"] = x / 4, ["y"] = y / 4, ["byteOffset"] = offset, ["texel"] = t },
+            ["rawHex"] = Convert.ToHexString(block),
+        };
+    }
+
+    /// <summary>
+    /// Decodes a whole BC texture to 8-bit RGBA (cropped to width × height), or returns null for
+    /// formats without an 8-bit mapping (BC6H is HDR; ambiguous TYPELESS) or too little data.
+    /// BC4 → gray (r, r, r, 255); BC5 → (r, g, 0, 255); SNORM channels map [-1, 1] to round((v + 1) · 127.5).
+    /// </summary>
+    public static byte[]? DecodeBcToRgba8(ReadOnlySpan<byte> data, string format, int width, int height, int rowPitch, out string? encoding)
+    {
+        encoding = null;
+        if (BcDecoder.Parse(format) is not { } kind || kind is BcKind.BC6HUf16 or BcKind.BC6HSf16) return null;
+        int bb = BcDecoder.BlockBytes(kind), bw = (width + 3) / 4, bh = (height + 3) / 4;
+        if (width <= 0 || height <= 0 || rowPitch < bw * bb || (long)(bh - 1) * rowPitch + (long)bw * bb > data.Length) return null;
+        var outp = new byte[width * height * 4];
+        Span<byte> rgba = stackalloc byte[64];
+        Span<float> sn = stackalloc float[32];
+        bool snorm = kind is BcKind.BC4Snorm or BcKind.BC5Snorm;
+        int n = BcDecoder.Channels(kind);
+        for (int by = 0; by < bh; by++)
+            for (int bx = 0; bx < bw; bx++)
+            {
+                var block = data.Slice(by * rowPitch + bx * bb, bb);
+                if (snorm)
+                {
+                    BcDecoder.DecodeSnorm(kind, block, sn);
+                    for (int i = 0; i < 16; i++)
+                    {
+                        rgba[i * 4] = 0; rgba[i * 4 + 1] = 0; rgba[i * 4 + 2] = 0; rgba[i * 4 + 3] = 255;
+                        for (int c = 0; c < n; c++) rgba[i * 4 + c] = (byte)Math.Round((sn[i * n + c] + 1f) * 127.5f);
+                    }
+                }
+                else BcDecoder.DecodeUnorm8(kind, block, rgba);
+                for (int i = 0; i < 16; i++)
+                {
+                    int px = bx * 4 + i % 4, py = by * 4 + i / 4;
+                    if (px >= width || py >= height) continue; // crop partial edge blocks
+                    int d = (py * width + px) * 4;
+                    if (n == 1) { outp[d] = outp[d + 1] = outp[d + 2] = rgba[i * 4]; outp[d + 3] = 255; }
+                    else for (int c = 0; c < 4; c++) outp[d + c] = rgba[i * 4 + c];
+                }
+            }
+        string name = BcDecoder.Name(kind);
+        encoding = n switch
+        {
+            1 => $"{name} r -> gray",
+            2 => $"{name} r,g -> rgb (b = 0)",
+            _ => $"{name} -> rgba8",
+        } + (snorm ? ", snorm [-1,1] -> round((v+1)*127.5)" : "");
+        return outp;
+    }
+
+    /// <summary>Writes an 8-bit RGBA PNG for RGBA8/BGRA8 and BC1–BC5/BC7 formats; returns false for anything else.</summary>
+    public static bool TryWritePng(ReadOnlySpan<byte> data, string format, int width, int height, int rowPitch, string path) =>
+        TryWritePng(data, format, width, height, rowPitch, path, out _);
+
+    /// <summary>As above; <paramref name="encoding"/> names how texels became 8-bit RGBA.</summary>
+    public static bool TryWritePng(ReadOnlySpan<byte> data, string format, int width, int height, int rowPitch, string path, out string? encoding)
+    {
+        byte[] raw;
+        if (BcDecoder.IsBlockCompressed(format))
+        {
+            var rgba = DecodeBcToRgba8(data, format, width, height, rowPitch, out encoding);
+            if (rgba == null) return false;
+            raw = new byte[height * (1 + width * 4)]; // filter byte 0 (none) per row
+            for (int y = 0; y < height; y++)
+                rgba.AsSpan(y * width * 4, width * 4).CopyTo(raw.AsSpan(y * (1 + width * 4) + 1));
+        }
+        else
+        {
+            var layout = Find(format, out string key);
+            encoding = null;
+            if (layout == null || key is not ("R8G8B8A8" or "B8G8R8A8")) return false;
+            encoding = key == "B8G8R8A8" ? "bgra8 -> rgba8" : "rgba8";
+            raw = new byte[height * (1 + width * 4)];
+            for (int y = 0; y < height; y++)
+            {
+                int dst = y * (1 + width * 4);
+                raw[dst++] = 0; // filter: none
+                for (int x = 0; x < width; x++)
+                {
+                    var t = data.Slice(y * rowPitch + x * 4, 4);
+                    if (key == "B8G8R8A8") { raw[dst++] = t[2]; raw[dst++] = t[1]; raw[dst++] = t[0]; raw[dst++] = t[3]; }
+                    else { raw[dst++] = t[0]; raw[dst++] = t[1]; raw[dst++] = t[2]; raw[dst++] = t[3]; }
+                }
             }
         }
         using var fs = File.Create(path);

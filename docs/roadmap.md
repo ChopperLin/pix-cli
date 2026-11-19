@@ -38,7 +38,7 @@ Later:    D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits (needs a 
 | Replay | **Works on driver 617.42.** `gpu.export-target` on DLSSRR-OFF draw 347 succeeds (49 s). `gpu.replay-check` reports PIX's own verdict before any long replay (capture vs analysis GPU/driver). `gpu.resource` (G3.3/G3.4/G3.6) and `gpu.shader` (G2.6, HLSL source via analysis) work through the PIX API replay. `gpu.timing` waits on the performance-logging permission. |
 | Game capture | **Opens after migration.** 2610.28 needs `capture.upgrade` (~20 s per 3.3 GB). `gpu.events` closes on DLSSRR-OFF (20,980 events, 3,109 Global IDs). Replay-dependent atoms (`gpu.export-target`) hit `replay.device_removed` on this machine: capture RTX 5070 Ti / driver 617.42, analysis RTX 5080 / driver 610.88. Next: update the analysis driver (≥ 617.42) or replay on the capture machine. |
 
-65 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
+91 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
 
 P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
 (same Global IDs, names, queues, timings) before any L2 atom is admitted.
