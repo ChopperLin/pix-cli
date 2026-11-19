@@ -29,8 +29,8 @@ internal static class Program
         var a = ParseArgs(args);
         string pixDir = a.GetValueOrDefault("pix-dir") ?? @"C:\Program Files\Microsoft PIX\2610.28";
         // pixapi reports relative paths as PIX_GPU_CAPTURE_FILE_FORMAT_NO_FILE: always pass absolute paths.
-        string capture = Path.GetFullPath(a.GetValueOrDefault("capture") ?? throw new ArgumentException("--capture is required"));
-        string work = Path.GetFullPath(a.GetValueOrDefault("work") ?? throw new ArgumentException("--work is required"));
+        string capture = Path.GetFullPath(a.GetValueOrDefault("capture") ?? ".");
+        string work = Path.GetFullPath(a.GetValueOrDefault("work") ?? ".");
         int eventsLimit = int.Parse(a.GetValueOrDefault("events-limit") ?? "1000000");
         // gpu (default): read events of GPU queues only. On DLSSRR-OFF, GetEvent on the
         // "CPU Timeline" queue (PIX_QUEUE_TYPE_CPU) crashes the process (0xC0000005 at index 69).
@@ -48,7 +48,14 @@ internal static class Program
             return File.Exists(p) ? ctx.LoadFromAssemblyPath(p) : null;
         };
 
+        if (a.TryGetValue("dump-types", out var typeNames))
+        {
+            DumpTypes(realOut, typeNames);
+            return 0;
+        }
         var result = new JsonObject { ["probe"] = "pixapi-probe", ["pixDir"] = pixDir };
+
+
         try
         {
             Run(pixDir, capture, work, eventsLimit, queuesMode, result);
@@ -63,6 +70,22 @@ internal static class Program
         realOut.WriteLine(result.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         realOut.Flush();
         return result["ok"]!.GetValue<bool>() ? 0 : 1;
+    }
+
+    /// <summary>Public method signatures (with return types) of the named PixApiCsExt types.</summary>
+    private static void DumpTypes(TextWriter output, string typeNames)
+    {
+        var asmX = typeof(Microsoft.PIX.Extension.PixApiExtensions).Assembly;
+        foreach (var tn in typeNames.Split(','))
+        {
+            var t = asmX.GetType(tn) ?? asmX.GetTypes().FirstOrDefault(x => x.Name == tn);
+            output.WriteLine("TYPE " + (t?.FullName ?? tn + " (not found)"));
+            if (t == null) continue;
+            foreach (var m in t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly))
+                output.WriteLine($"  {m.ReturnType.Name} {m.Name}{(m.IsGenericMethod ? "<T>" : "")}({string.Join(", ", m.GetParameters().Select(p => p.ParameterType.Name + " " + p.Name))})");
+            foreach (var f in t.GetFields(BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance))
+                output.WriteLine($"  field {f.FieldType.Name} {f.Name}");
+        }
     }
 
     private static void Run(string pixDir, string capture, string work, int eventsLimit, string queuesMode, JsonObject result)

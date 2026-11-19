@@ -39,6 +39,7 @@ internal static class Requests
             "gpu.queue-events" => QueueEvents(doc, request),
             "gpu.resources" => Resources(doc),
             "gpu.api-objects" => ApiObjects(doc),
+            "gpu.program-state" => ProgramStateRequest(doc, request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
@@ -172,6 +173,19 @@ internal static class Requests
             list.Add(o);
         }
         return new JsonObject { ["count"] = n, ["resources"] = list };
+    }
+
+    private static JsonObject ProgramStateRequest(IPixGpuCaptureDocument doc, JsonObject request)
+    {
+        uint queueId = request["queueId"]?.GetValue<uint>() ?? throw new HostException("host.usage", "request.queueId is required.");
+        uint index = request["index"]?.GetValue<uint>() ?? throw new HostException("host.usage", "request.index is required.");
+        var queue = Queues(doc).FirstOrDefault(q => q.GetId() == queueId)
+            ?? throw new HostException("queue.not_found", $"No queue with id {queueId}.");
+        if (queue.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
+            throw new HostException("queue.unsupported", "Program state on the CPU timeline queue is not supported.");
+        if (index >= queue.GetEventCount())
+            throw new HostException("event.not_found", $"Queue {queueId} has {queue.GetEventCount()} events; index {index} is out of range.");
+        return ProgramState.At(doc, queue, index, request["expectName"]?.GetValue<string>());
     }
 
     /// <summary>PIX_RESOURCE_DESC is a tagged union holding a pointer owned by the resource object.</summary>

@@ -98,6 +98,10 @@ public sealed class ApiHostRunner
             "queue.not_found" => new PixCliException(ErrorCodes.QueueNotFound, message,
                 PixCliException.RecoveryAction("list_queues", "Run gpu.info to list queue ids."), details),
             "queue.unsupported" => new PixCliException(ErrorCodes.QueueUnsupported, message, null, details),
+            "event.name_mismatch" => new PixCliException(ErrorCodes.EventNameMismatch, message, null, details),
+            "event.not_found" => new PixCliException(ErrorCodes.EventNotFound, message, null, details),
+            "state.unavailable" => new PixCliException(ErrorCodes.StateUnavailable, message,
+                PixCliException.RecoveryAction("pick_work_item", "Program state exists for draws and dispatches; pick an event with a Global ID."), details),
             "host.build_mismatch" => new PixCliException(ErrorCodes.HostNotAdmitted, message, null, details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"PIX API request failed ({code}): {message}", null, details),
         };

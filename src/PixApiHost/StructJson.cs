@@ -29,11 +29,39 @@ internal static class StructJson
             return JsonValue.Create(Convert.ToInt32(t.GetField("Value")?.GetValue(value) ?? 0) != 0);
         if (t.Name is "PCWSTR" or "PCSTR" or "PWSTR" or "PSTR") return JsonValue.Create(value.ToString());
         if (t.IsPointer || t == typeof(IntPtr) || t == typeof(UIntPtr)) return null;
-        if (!t.IsValueType) return JsonValue.Create(t.Name);
+        if (value is System.Collections.IEnumerable seq)
+        {
+            var list = new JsonArray();
+            foreach (var item in seq) list.Add(From(item, depth + 1));
+            return list;
+        }
+        // Managed helper types from PixApiCsExt (e.g. RootParameter, RootParameter1; classes or
+        // structs): their public properties are the contract.
+        bool extensionType = t.Namespace?.StartsWith("Microsoft.PIX.Extension", StringComparison.Ordinal) == true;
+        if (!t.IsValueType || extensionType)
+        {
+            if (extensionType)
+            {
+                var po = new JsonObject();
+                foreach (var p in t.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                {
+                    if (p.GetIndexParameters().Length > 0) continue;
+                    try { po[p.Name] = From(p.GetValue(value), depth + 1); }
+                    catch (Exception) { po[p.Name] = null; }
+                }
+                return po;
+            }
+            return JsonValue.Create(t.Name);
+        }
         if (InlineArray(value, t, depth) is { } arr) return arr;
 
+        var fields = t.GetFields(BindingFlags.Public | BindingFlags.Instance);
+        // CsWin32 fixed arrays of structs are structs with fields _0.._N.
+        if (fields.Length > 0 && fields.All(f => f.Name.Length > 1 && f.Name[0] == '_' && f.Name.Skip(1).All(char.IsDigit)))
+            return new JsonArray(fields.OrderBy(f => int.Parse(f.Name[1..])).Select(f => From(f.GetValue(value), depth + 1)).ToArray());
+
         var o = new JsonObject();
-        foreach (var f in t.GetFields(BindingFlags.Public | BindingFlags.Instance))
+        foreach (var f in fields)
         {
             if (f.FieldType.IsPointer || f.FieldType == typeof(IntPtr) || f.FieldType == typeof(UIntPtr)) continue;
             object? v;
@@ -41,6 +69,23 @@ internal static class StructJson
             catch (Exception) { continue; }
             o[f.Name] = From(v, depth + 1);
         }
+        return o;
+    }
+
+    /// <summary>
+    /// D3D12 view descriptions carry a union "Anonymous" selected by "ViewDimension"
+    /// (e.g. D3D12_SRV_DIMENSION_TEXTURE2D → Texture2D). Keep only the selected member:
+    /// the others alias the same bytes and would read as garbage.
+    /// </summary>
+    public static JsonNode? SelectViewUnion(JsonNode? node)
+    {
+        if (node is not JsonObject o || o["ViewDimension"]?.GetValue<string>() is not { } dim || o["Anonymous"] is not JsonObject anon)
+            return node;
+        int at = dim.IndexOf("_DIMENSION_", StringComparison.Ordinal);
+        string want = at < 0 ? "" : dim[(at + "_DIMENSION_".Length)..].Replace("_", "");
+        var member = anon.FirstOrDefault(kv => string.Equals(kv.Key.Replace("_", ""), want, StringComparison.OrdinalIgnoreCase));
+        o.Remove("Anonymous");
+        if (member.Key != null) o[member.Key] = member.Value?.DeepClone();
         return o;
     }
 

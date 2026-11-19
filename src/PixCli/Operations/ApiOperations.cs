@@ -294,3 +294,76 @@ internal sealed class GpuObjectsOperation : IOperation
         return result;
     }
 }
+
+/// <summary>
+/// G2.1 / G2.2 / G2.3 / G2.5 / G2.6: program state at one event, from the capture document
+/// (no replay): PSO and its description, global root signature, shaders, and resource views
+/// bound at the event with their binding locations.
+/// </summary>
+internal sealed class GpuStateOperation : IOperation
+{
+    private static readonly string[] AllSections = { "pipeline", "root-signature", "shaders", "views" };
+
+    public OperationSpec Spec { get; } = new(
+        "gpu.state",
+        "Pipeline state at one draw/dispatch (by index or Global ID): PSO description, root signature, shaders, bound views with registers and resources. No replay.",
+        "atom", "writesLocalArtifacts", GpuApi.Source,
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("index", "int", false, "Event index in the queue (from gpu.events). One of --index / --global-id."),
+            new ParameterSpec("global-id", "int", false, "Global ID of the draw or dispatch."),
+            new ParameterSpec("expect-name", "string", false, "Fail with event.name_mismatch unless the event has exactly this name."),
+            new ParameterSpec("sections", "list", false, "Comma-separated subset of pipeline, root-signature, shaders, views.", "all"),
+            GpuApi.QueueId,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G2.1", "G2.2", "G2.3", "G2.5", "G2.6" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        string? indexArg = context.Args.Get("index"), gidArg = context.Args.Get("global-id");
+        if ((indexArg == null) == (gidArg == null))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "Pass exactly one of --index or --global-id.");
+        var sections = GpuPixtool.SplitList(context.Args.Get("sections")).ToList();
+        if (sections.Count == 0 || sections.SequenceEqual(new[] { "all" })) sections = AllSections.ToList();
+        if (sections.FirstOrDefault(s => !AllSections.Contains(s)) is { } bad)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"Unknown section '{bad}'; use {string.Join(", ", AllSections)}.");
+
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var (queue, events) = GpuApi.LoadEvents(context, run, GpuApi.ParseQueueId(context));
+        GpuEvent? ev = indexArg != null
+            ? (int.TryParse(indexArg, out int ix) && ix >= 0 && ix < events.Count ? events[ix] : null)
+            : (long.TryParse(gidArg, out long gid) ? events.FirstOrDefault(e => e.GlobalId == gid) : null);
+        if (ev == null)
+            throw new PixCliException(ErrorCodes.EventNotFound, $"No event with {(indexArg != null ? "index " + indexArg : "Global ID " + gidArg)} on queue {queue["id"]}.",
+                PixCliException.RecoveryAction("list_events", "Run gpu.events to list indices and Global IDs."));
+        string expected = context.Args.Get("expect-name") ?? ev.Name;
+        if (expected != ev.Name)
+            throw new PixCliException(ErrorCodes.EventNameMismatch, $"Event {ev.Index} is '{ev.Name}', not '{expected}'.");
+
+        // The host re-resolves the event in its own document and verifies the name (rule 5).
+        var state = GpuApi.Request(context, run, "program-state", new JsonObject
+        {
+            ["op"] = "gpu.program-state",
+            ["queueId"] = queue["id"]!.GetValue<uint>(),
+            ["index"] = ev.Index,
+            ["expectName"] = ev.Name,
+        });
+
+        var result = new JsonObject
+        {
+            ["queue"] = queue.DeepClone(),
+            ["event"] = ev.ToJson(includePath: true),
+            ["programType"] = state["programType"]?.DeepClone(),
+            ["pipelineType"] = state["pipelineType"]?.DeepClone(),
+        };
+        if (sections.Contains("pipeline")) result["pipelineState"] = state["pipelineState"]?.DeepClone();
+        if (sections.Contains("root-signature")) result["rootSignature"] = state["rootSignature"]?.DeepClone();
+        if (sections.Contains("shaders")) result["shaders"] = state["shaders"]?.DeepClone();
+        if (sections.Contains("views")) result["resourceViews"] = state["resourceViews"]?.DeepClone();
+        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects.";
+        return result;
+    }
+}

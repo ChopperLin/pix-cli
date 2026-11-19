@@ -145,6 +145,54 @@ public class ApiFixtureOracleTests
     }
 
     [Fact]
+    public void StateAtDrawMatchesFixtureOracle()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var s = Run("gpu.state", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced");
+
+        var pso = s["pipelineState"]!;
+        Assert.Equal("FixtureTrianglePSO", pso["name"]!.GetValue<string>());
+        var g = pso["graphics"]!;
+        Assert.Equal("D3D12_CULL_MODE_NONE", g["RasterizerState"]!["CullMode"]!.GetValue<string>());
+        Assert.Equal("D3D12_COMPARISON_FUNC_LESS", g["DepthStencilState"]!["DepthFunc"]!.GetValue<string>());
+        Assert.Equal("D3D12_DEPTH_WRITE_MASK_ALL", g["DepthStencilState"]!["DepthWriteMask"]!.GetValue<string>());
+        Assert.Equal("DXGI_FORMAT_R8G8B8A8_UNORM", g["RTVFormats"]![0]!.GetValue<string>());
+        Assert.Equal("DXGI_FORMAT_D32_FLOAT", g["DSVFormat"]!.GetValue<string>());
+        Assert.Equal(new[] { "POSITION", "TEXCOORD" }, g["InputLayout"]!["elements"]!.AsArray().Select(e => e!["SemanticName"]!.GetValue<string>()));
+
+        var rs = s["rootSignature"]!;
+        Assert.Equal("FixtureRootSignature", rs["name"]!.GetValue<string>());
+        Assert.Equal(new[] { "D3D12_ROOT_PARAMETER_TYPE_CBV", "D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE", "D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE", "D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS" },
+            rs["parameters"]!.AsArray().Select(p => p!["Type"]!.GetValue<string>()));
+
+        var views = s["resourceViews"]!.AsArray();
+        string? Res(string type) => views.First(v => v!["viewType"]!.GetValue<string>() == type)!["resource"]?["name"]?.GetValue<string>();
+        Assert.Equal("FixtureConstants", Res("PIX_RESOURCE_CONSTANT_BUFFER_VIEW"));
+        Assert.Equal("FixtureCheckerTex", Res("PIX_RESOURCE_SHADER_RESOURCE_VIEW"));
+        Assert.Equal("FixtureOffscreenRT", Res("PIX_RESOURCE_RENDER_TARGET_VIEW"));
+        Assert.Equal("FixtureDepth", Res("PIX_RESOURCE_DEPTH_STENCIL_VIEW"));
+        Assert.Equal("FixtureTriangleVB", Res("PIX_RESOURCE_VERTEX_BUFFER_VIEW"));
+        var sampler = views.First(v => v!["viewType"]!.GetValue<string>() == "PIX_RESOURCE_STATIC_SAMPLER")!["desc"]!;
+        Assert.Equal("D3D12_FILTER_MIN_MAG_MIP_POINT", sampler["Filter"]!.GetValue<string>());
+        Assert.Equal("D3D12_TEXTURE_ADDRESS_MODE_CLAMP", sampler["AddressU"]!.GetValue<string>());
+        var srv = views.First(v => v!["viewType"]!.GetValue<string>() == "PIX_RESOURCE_SHADER_RESOURCE_VIEW")!["desc"]!.AsObject();
+        Assert.True(srv.ContainsKey("Texture2D"));
+        Assert.False(srv.ContainsKey("Buffer")); // union reduced to the member ViewDimension selects
+
+        var cs = Run("gpu.state", "--capture", capture, "--workspace", ws, "--global-id", "2", "--expect-name", "Dispatch", "--sections", "pipeline,views");
+        Assert.Equal("FixtureComputePSO", cs["pipelineState"]!["name"]!.GetValue<string>());
+        var uav = cs["resourceViews"]!.AsArray().First(v => v!["viewType"]!.GetValue<string>() == "PIX_RESOURCE_UNORDERED_ACCESS_VIEW")!;
+        Assert.Equal("FixtureComputeOut", uav["resource"]!["name"]!.GetValue<string>());
+        Assert.Equal(64, uav["desc"]!["Buffer"]!["NumElements"]!.GetValue<int>());
+        Assert.Null(cs["rootSignature"]);
+
+        var (text, _) = Program.Run(new[] { "gpu.state", "--capture", capture, "--workspace", ws, "--index", "2" });
+        Assert.Equal(ErrorCodes.StateUnavailable, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void CpuQueueIsRefusedExplicitly()
     {
         string? capture = Ready("fixture-gpu.wpix");

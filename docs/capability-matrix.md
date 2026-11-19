@@ -50,7 +50,7 @@ Each row has exactly one status:
 | X — acquisition | 4 | 4 | 0 |
 | G0 — GPU capture, official slice | 8 | 8 | 3 |
 | G1 — event structure | 5 | 5 | 2 |
-| G2 — state at event | 8 | 8 | 0 |
+| G2 — state at event | 8 | 8 | 4 |
 | G3 — resources | 8 | 8 | 2 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
@@ -59,7 +59,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **12** |
+| **Total** | **67** | **63** | **16** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -102,12 +102,12 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G2.1 | Pipeline view / State | PSO, IA, RS, blend, depth-stencil, viewports, scissors | API (partial) / L2 | `GetProgramState` → `IPixGenericPipeline::GetPipelineState`; viewports/scissors/blend factor: DX dump `IPixD3DState` only, else `GpuD3DStateRequest` | G1.1 | probe-lead |
-| G2.2 | Pipeline: per-stage resources | Bound SRV/UAV/CBV/RTV/DSV per stage | API | `IPixGenericPipeline::GetResourceViews`, `GatherAccessedResources` | G2.1 | probe-lead |
-| G2.3 | Root parameters | Root signature, root constants, root descriptors | API (partial) | `IPixRootSignature::GetDesc`, `IPixRootConstants`, `IPixRootParameterResourceBinding` | G2.1 | probe-lead |
+| G2.1 | Pipeline view / State | PSO, IA, RS, blend, depth-stencil, viewports, scissors | API (partial) / L2 | `GetProgramState` → `IPixGenericPipeline::GetPipelineState`; viewports/scissors/blend factor: DX dump `IPixD3DState` only, else `GpuD3DStateRequest` | G1.1 | verified, partial (`gpu.state` pipeline: PSO desc incl. blend, rasterizer, depth-stencil, RT/DSV formats, input layout; dynamic viewports/scissors/blend factor not on the static path) |
+| G2.2 | Pipeline: per-stage resources | Bound SRV/UAV/CBV/RTV/DSV per stage | API | `IPixGenericPipeline::GetResourceViews`, `GatherAccessedResources` | G2.1 | verified (`gpu.state` views: per-view type, desc, resource, stage/register/root parameter/heap index; fixture oracle, game draw) |
+| G2.3 | Root parameters | Root signature, root constants, root descriptors | API (partial) | `IPixRootSignature::GetDesc`, `IPixRootConstants`, `IPixRootParameterResourceBinding` | G2.1 | verified, partial (`gpu.state` root signature parameters and root bindings; root constant values return E_INVALIDARG on the static path) |
 | G2.4 | Descriptor heaps | Heap contents, descriptor fields | API (partial) / L2 | `IPixD3D12DescriptorHeap::GetDescriptorHeapDesc`, per-binding heap index; whole heap: `HeapDescriptorFieldsRequest` | G1.3 | probe-lead |
-| G2.5 | Samplers | Sampler descriptions | API | `IPixSampler::GetSamplerDesc`, `IPixStaticSampler` | G2.2 | probe-lead |
-| G2.6 | Shader views | Bound shaders: identity, DXIL/ISA disassembly, HLSL source, PDB status | API | `IPixGpuProgram::GetShaders` → `IPixShader` (hash, `GetPdbHash`) → `GetNodes(IL/ISA/SOURCE_CODE)` | G2.1 | probe-lead |
+| G2.5 | Samplers | Sampler descriptions | API | `IPixSampler::GetSamplerDesc`, `IPixStaticSampler` | G2.2 | verified (`gpu.state` sampler and static sampler descriptions) |
+| G2.6 | Shader views | Bound shaders: identity, DXIL/ISA disassembly, HLSL source, PDB status | API | `IPixGpuProgram::GetShaders` → `IPixShader` (hash, `GetPdbHash`) → `GetNodes(IL/ISA/SOURCE_CODE)` | G2.1 | fixture-ready (`gpu.state` shaders: id and stage only; entry point, target, size and hash are empty on the static path; disassembly pending) |
 | G2.7 | State history | Where a state value was set | L2 | `GpuStateHistoryRequest` | G2.1 | probe-lead |
 | G2.8 | Shader references | Which events use a shader | L2 | `ShaderReferencesRequest` | G2.6 | probe-lead |
 

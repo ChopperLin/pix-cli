@@ -277,3 +277,19 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
 - `GetD3D12ApiObjects` returned only `RESOURCE` and `HEAP` objects on both captures (fixture 7;
   game 91,156 + 250 heaps). Queues, PSOs, root signatures, descriptor heaps and fences are not in
   that collection, so G1.3 stays partial on this path.
+- `GetProgramState(doc, ref PIX_EVENT_INFO)` works on the static document (no replay):
+  `GetGpuProgramType` is null for markers and queue-level calls (pix-cli: `state.unavailable`);
+  non-draw calls inside a command list report the state currently bound (e.g. the compute PSO
+  after a dispatch, as the GUI does). `GetGpuProgram<IPixGenericPipeline>` gives the PSO
+  (`GetGraphicsPipelineStateDesc` / `GetComputePipelineStateDesc`; input layout behind a pointer),
+  `GetGlobalRootSignature` (+ `GetRootParameters` for 1.0, `GetRootParameters1` for 1.1),
+  `GetShaders` and `GetResourceViews` (per view: type, desc, resource, bindings with stage,
+  root parameter, space/register, range, heap index). View descs are unions selected by
+  `ViewDimension`; the unselected members read as garbage and are dropped.
+- Static-path gaps (2610.28): `IPixRootConstants::GetValue` returns E_INVALIDARG for every index;
+  `IPixShader` entry point, target, size and hash are empty (id and stage are set); resource views
+  at some non-draw events fail with E_FAIL. The values are reported as explicit error objects.
+- Fixture draw (Global ID 6): PSO, root signature (CBV, SRV table, UAV table, 1 constant at b1),
+  static sampler (point, clamp), SRV/RTV/DSV/VBV resources and registers all match the oracle.
+  DLSSRR-OFF draw 347: PSO `CTT3/VolCloud/Nubis2Cloud`, 7 root parameters, 13 bound views, ~8 s
+  end to end (copy + hash dominate).

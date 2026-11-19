@@ -31,6 +31,7 @@ public static class ErrorCodes
     public const string ApiHostFailed = "api_host.failed";
     public const string EventNotFound = "event.not_found";
     public const string EventNameMismatch = "event.name_mismatch";
+    public const string StateUnavailable = "state.unavailable";
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
