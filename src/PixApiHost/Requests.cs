@@ -37,6 +37,8 @@ internal static class Requests
         {
             "gpu.document" => Document(doc),
             "gpu.queue-events" => QueueEvents(doc, request),
+            "gpu.resources" => Resources(doc),
+            "gpu.api-objects" => ApiObjects(doc),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
@@ -142,6 +144,78 @@ internal static class Requests
             ["queue"] = new JsonObject { ["id"] = queue.GetId(), ["name"] = Str(queue.GetName()), ["type"] = QueueType(queue), ["eventCount"] = count },
             ["events"] = events,
         };
+    }
+
+    /// <summary>G3.1: every D3D12 resource in the capture with its creation-time description. No replay.</summary>
+    private static JsonObject Resources(IPixGpuCaptureDocument doc)
+    {
+        var resources = PixApiExtensionsGpuCapture.GetD3D12Resources(doc);
+        ulong n = resources.GetCount();
+        var list = new JsonArray();
+        for (ulong i = 0; i < n; i++)
+        {
+            var r = Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetD3D12Resource<IPixD3D12Resource>(resources, checked((uint)i));
+            var o = new JsonObject
+            {
+                ["apiObjectId"] = (ulong)r.GetApiObjectId(),
+                ["name"] = Str(r.GetName()),
+                ["type"] = r.GetType().ToString(),
+                ["desc"] = ResourceDesc(r),
+                ["initialBarrierStateType"] = r.GetInitialBarrierStateType().ToString(),
+            };
+            try { o["initialState"] = StructJson.From(Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetInitialState(r)); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { o["initialState"] = null; }
+            try { o["clearValue"] = ClearValue(Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetClearValue(r)); }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { o["clearValue"] = null; }
+            if (r is IPixPlacedD3D12Resource placed)
+                o["placement"] = new JsonObject { ["heapId"] = (ulong)placed.GetHeapId(), ["heapOffset"] = placed.GetHeapOffset() };
+            list.Add(o);
+        }
+        return new JsonObject { ["count"] = n, ["resources"] = list };
+    }
+
+    /// <summary>PIX_RESOURCE_DESC is a tagged union holding a pointer owned by the resource object.</summary>
+    private static unsafe JsonNode? ResourceDesc(IPixD3D12Resource r)
+    {
+        var d = r.GetResourceDesc();
+        if (d.Type == PIX_RESOURCE_DESC_TYPE.PIX_RESOURCE_DESC_TYPE_DESC2 && d.Anonymous.Desc2 != null)
+            return StructJson.From(*d.Anonymous.Desc2);
+        return new JsonObject { ["unsupportedDescType"] = d.Type.ToString() };
+    }
+
+    /// <summary>D3D12_CLEAR_VALUE is a union: depth-stencil for depth formats, colour otherwise.</summary>
+    private static JsonNode? ClearValue(object? clear)
+    {
+        if (clear == null) return null;
+        var json = StructJson.From(clear) as JsonObject;
+        if (json == null) return null;
+        string format = json["Format"]?.GetValue<string>() ?? "";
+        var anon = json["Anonymous"] as JsonObject;
+        bool depth = format.StartsWith("DXGI_FORMAT_D", StringComparison.Ordinal);
+        return new JsonObject
+        {
+            ["format"] = format,
+            [depth ? "depthStencil" : "color"] = anon?[depth ? "DepthStencil" : "Color"]?.DeepClone(),
+        };
+    }
+
+    /// <summary>G1.3: every API object (heaps, queues, PSOs, root signatures, ...). No replay.</summary>
+    private static JsonObject ApiObjects(IPixGpuCaptureDocument doc)
+    {
+        var objects = PixApiExtensionsGpuCapture.GetD3D12ApiObjects(doc);
+        ulong n = objects.GetCount();
+        var list = new JsonArray();
+        for (ulong i = 0; i < n; i++)
+        {
+            var obj = PixApiExtensions.Get<IPixD3D12ApiObject>((IPixCollection)objects, i);
+            list.Add(new JsonObject
+            {
+                ["apiObjectId"] = (ulong)obj.GetApiObjectId(),
+                ["name"] = Str(obj.GetName()),
+                ["type"] = obj.GetApiObjectType().ToString(),
+            });
+        }
+        return new JsonObject { ["count"] = n, ["objects"] = list };
     }
 
     private static List<IPixGpuCaptureQueueInfo> Queues(IPixGpuCaptureDocument doc)

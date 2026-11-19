@@ -185,3 +185,112 @@ internal sealed class GpuEventOperation : IOperation
         [e.HasElements ? "fields" : "value"] = e.HasElements ? Params(e) : JsonValue.Create(e.Value),
     }).ToArray());
 }
+
+/// <summary>Cached whole-capture PIX API inventories (resources, API objects). Static: no replay.</summary>
+internal static class GpuApiInventory
+{
+    public static JsonObject Load(OperationContext context, GpuPixtool.Run run, string op)
+    {
+        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api", run.Capture.Sha256,
+            run.Install.Admission!.Profile, op.Replace('.', '-') + ".json");
+        if (File.Exists(cachePath))
+        {
+            context.Provenance["cache"] = "hit";
+            return JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject();
+        }
+        var data = GpuApi.Request(context, run, op.Replace("gpu.", ""), new JsonObject { ["op"] = op });
+        Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
+        File.WriteAllText(cachePath, data.ToJsonString());
+        context.Provenance["cache"] = "miss";
+        return data;
+    }
+
+    public static string? Str(JsonNode? n, string key) => n?[key]?.GetValue<string>();
+}
+
+/// <summary>G3.1: resource inventory with creation-time descriptions.</summary>
+internal sealed class GpuResourcesOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.resources",
+        "D3D12 resources of a GPU capture: API object id, debug name, committed/placed/reserved, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement. No replay. Paged.",
+        "atom", "writesLocalArtifacts", GpuApi.Source,
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on the debug name."),
+            new ParameterSpec("dimension", "string", false, "buffer, texture1d, texture2d or texture3d."),
+            new ParameterSpec("api-object-id", "int", false, "Exactly this resource."),
+            Page.CursorParameter,
+            Page.LimitParameter,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G3.1" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        var page = Page.From(context);
+        string? dim = context.Args.Get("dimension")?.ToLowerInvariant();
+        if (dim is not (null or "buffer" or "texture1d" or "texture2d" or "texture3d"))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--dimension must be buffer, texture1d, texture2d or texture3d, got '{dim}'.");
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var data = GpuApiInventory.Load(context, run, "gpu.resources");
+        IEnumerable<JsonNode> items = data["resources"]!.AsArray().Select(r => r!);
+        if (context.Args.Get("name-contains") is { } nc)
+            items = items.Where(r => (GpuApiInventory.Str(r, "name") ?? "").Contains(nc, StringComparison.OrdinalIgnoreCase));
+        if (dim != null)
+            items = items.Where(r => string.Equals(GpuApiInventory.Str(r["desc"], "Dimension"), "D3D12_RESOURCE_DIMENSION_" + dim.ToUpperInvariant(), StringComparison.Ordinal));
+        if (context.Args.Get("api-object-id") is { } ids)
+        {
+            ulong id = ulong.TryParse(ids, out ulong v) ? v : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--api-object-id must be an integer, got '{ids}'.");
+            items = items.Where(r => r["apiObjectId"]!.GetValue<ulong>() == id);
+        }
+        var list = items.OrderBy(r => r["apiObjectId"]!.GetValue<ulong>()).ToList();
+        var result = page.Apply(list, r => r.DeepClone(), "resources");
+        result["resourceCountAll"] = data["count"]!.DeepClone();
+        result["keyNote"] = "ResourceKey = capture + apiObjectId. Names are debug names and may repeat or be empty.";
+        return result;
+    }
+}
+
+/// <summary>G1.3: API object inventory.</summary>
+internal sealed class GpuObjectsOperation : IOperation
+{
+    public OperationSpec Spec { get; } = new(
+        "gpu.objects",
+        "D3D12 API objects the PIX API exposes for a GPU capture: id, debug name, type, with per-type counts. No replay. Paged.",
+        "atom", "writesLocalArtifacts", GpuApi.Source,
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("type", "string", false, "PIX API object type suffix, e.g. resource, heap, pipeline_state, root_signature."),
+            new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on the debug name."),
+            Page.CursorParameter,
+            Page.LimitParameter,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G1.3" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        var page = Page.From(context);
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var data = GpuApiInventory.Load(context, run, "gpu.api-objects");
+        var all = data["objects"]!.AsArray().Select(o => o!).ToList();
+        IEnumerable<JsonNode> items = all;
+        if (context.Args.Get("type") is { } type)
+            items = items.Where(o => string.Equals(GpuApiInventory.Str(o, "type"), "PIX_API_OBJECT_TYPE_" + type.ToUpperInvariant(), StringComparison.Ordinal));
+        if (context.Args.Get("name-contains") is { } nc)
+            items = items.Where(o => (GpuApiInventory.Str(o, "name") ?? "").Contains(nc, StringComparison.OrdinalIgnoreCase));
+        var list = items.OrderBy(o => o["apiObjectId"]!.GetValue<ulong>()).ToList();
+        var result = page.Apply(list, o => o.DeepClone(), "objects");
+        var byType = new JsonObject();
+        foreach (var g in all.GroupBy(o => GpuApiInventory.Str(o, "type") ?? "").OrderBy(g => g.Key, StringComparer.Ordinal))
+            byType[g.Key] = g.Count();
+        result["countsByType"] = byType;
+        result["objectCountAll"] = data["count"]!.DeepClone();
+        return result;
+    }
+}

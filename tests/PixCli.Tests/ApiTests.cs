@@ -115,6 +115,36 @@ public class ApiFixtureOracleTests
     }
 
     [Fact]
+    public void ResourcesMatchFixtureOracle()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var data = Run("gpu.resources", "--capture", capture, "--workspace", ws, "--limit", "500");
+        var byName = data["resources"]!.AsArray().ToDictionary(r => r!["name"]!.GetValue<string>(), r => r!);
+
+        var rt = byName["FixtureOffscreenRT"];
+        Assert.Equal(256, rt["desc"]!["Width"]!.GetValue<int>());
+        Assert.Equal(256, rt["desc"]!["Height"]!.GetValue<int>());
+        Assert.Equal("DXGI_FORMAT_R8G8B8A8_UNORM", rt["desc"]!["Format"]!.GetValue<string>());
+        Assert.Contains("D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET", rt["desc"]!["Flags"]!.GetValue<string>());
+        var color = rt["clearValue"]!["color"]!.AsArray().Select(v => v!.GetValue<double>()).ToArray();
+        Assert.Equal(new[] { 0.1, 0.2, 0.3, 1.0 }, color.Select(c => Math.Round(c, 3)));
+
+        Assert.Equal(1.0, byName["FixtureDepth"]["clearValue"]!["depthStencil"]!["Depth"]!.GetValue<double>());
+        Assert.Equal("DXGI_FORMAT_D32_FLOAT", byName["FixtureDepth"]["desc"]!["Format"]!.GetValue<string>());
+        Assert.Equal(64, byName["FixtureCheckerTex"]["desc"]!["Width"]!.GetValue<int>());
+        Assert.Equal(60, byName["FixtureTriangleVB"]["desc"]!["Width"]!.GetValue<int>()); // 3 x (float3 + float2)
+        Assert.Equal("D3D12_RESOURCE_DIMENSION_BUFFER", byName["FixtureComputeOut"]["desc"]!["Dimension"]!.GetValue<string>());
+
+        var textures = Run("gpu.resources", "--capture", capture, "--workspace", ws, "--dimension", "texture2d");
+        Assert.All(textures["resources"]!.AsArray(), r => Assert.Equal("D3D12_RESOURCE_DIMENSION_TEXTURE2D", r!["desc"]!["Dimension"]!.GetValue<string>()));
+
+        var objects = Run("gpu.objects", "--capture", capture, "--workspace", ws);
+        Assert.Equal(data["resourceCountAll"]!.GetValue<int>(), objects["countsByType"]!["PIX_API_OBJECT_TYPE_RESOURCE"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void CpuQueueIsRefusedExplicitly()
     {
         string? capture = Ready("fixture-gpu.wpix");

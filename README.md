@@ -25,6 +25,8 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.info` | PIX API | capture metadata without replay: format, writing PIX version, device, driver, application, queues |
 | `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` |
 | `gpu.event` | PIX API | one event by index or Global ID: marker path and typed API call parameters |
+| `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
+| `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
 | `timing.info` | timing SQLite | capture facts, target process, PIX event threads, API queues |

@@ -269,3 +269,11 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   They also include machine name, OS, CPU, process id and the application executable.
 - The game captures have four queues: Graphics Queue 0, Copy Queue 0, Compute Queue 0, CPU Timeline.
   pixtool's event list covers only the default (graphics) queue.
+- `GetD3D12Resources`: `PIX_RESOURCE_DESC` is a tagged union holding a *pointer* to
+  `D3D12_RESOURCE_DESC2` (owned by the resource object); `D3D12_CLEAR_VALUE` is a union (colour vs
+  depth-stencil by format); CsWin32 fixed buffers (`__float_4`) expose `Length` and an indexer.
+  Fixture: 7 resources (the oracle's back buffer 0 is not listed), descriptions and clear values
+  match. DLSSRR-OFF: 91,156 resources, first full read ~11 s through pix-cli (cached ~3 s).
+- `GetD3D12ApiObjects` returned only `RESOURCE` and `HEAP` objects on both captures (fixture 7;
+  game 91,156 + 250 heaps). Queues, PSOs, root signatures, descriptor heaps and fences are not in
+  that collection, so G1.3 stays partial on this path.

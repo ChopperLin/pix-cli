@@ -51,7 +51,7 @@ Each row has exactly one status:
 | G0 — GPU capture, official slice | 8 | 8 | 3 |
 | G1 — event structure | 5 | 5 | 2 |
 | G2 — state at event | 8 | 8 | 0 |
-| G3 — resources | 8 | 8 | 1 |
+| G3 — resources | 8 | 8 | 2 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
@@ -59,7 +59,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **11** |
+| **Total** | **67** | **63** | **12** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -94,7 +94,7 @@ GPU/driver (see survey).
 |---|---|---|---|---|---|---|
 | G1.1 | Events view (tree) | Marker / command list / queue hierarchy with spans | API | `PIX_EVENT_INFO.Index/ParentIndex/CommandListId` per queue (fields undocumented; matched the pixtool oracle) | P2, G0.1 oracle | verified (`gpu.events --source api`: tree, all GPU queues, `commandListId`; CPU timeline queue refused, see survey) |
 | G1.2 | Event details | Typed API call parameters | API | `PIX_EVENT_INFO.ApiCallData` (XML: function element, parameters in call order, nested structs) | G1.1 | verified (`gpu.event`: parameters parsed from the XML, raw kept) |
-| G1.3 | API objects | Object inventory, names, types, details | API | `IPixGpuCaptureDocument::GetD3D12ApiObjects` (24 object types) | P2 | probe-lead |
+| G1.3 | API objects | Object inventory, names, types, details | API (partial) / L2 | `IPixGpuCaptureDocument::GetD3D12ApiObjects`: on 2610.28 it returns only resources and heaps (fixture 7/7, game 91,156 + 250); PSOs/root signatures come via program state (G2.x) | P2 | fixture-ready (`gpu.objects`; full inventory incl. queues/PSOs/fences still pending) |
 | G1.4 | Warnings / Checklist | Capture warnings and rule violations | L2 | `TitleWarningsGetRequest`, `ChecklistGetRuleDefinitionsRequest` | P2 | probe-lead |
 | G1.5 | Debug layer messages | Messages with event association | L2 | `D3DDebugMessagesControlViewModel` source | G0.4, G1.1 | probe-lead |
 
@@ -115,7 +115,7 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G3.1 | Resources table | Resource inventory and descriptions (format, dims, flags, heap) | API | `GetD3D12Resources` → `IPixD3D12Resource` (desc, clear value, heap info) | G1.3 | probe-lead |
+| G3.1 | Resources table | Resource inventory and descriptions (format, dims, flags, heap) | API | `GetD3D12Resources` → `IPixD3D12Resource` (desc, clear value, heap info) | G1.3 | verified (`gpu.resources`: fixture oracle; game 91,156 resources) |
 | G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`) |
 | G3.3 | Resource view (texture) | Any texture subresource at an event | API | `GetTextureBytesFromResource(res, event, {Subresource, Sample, BeforeEvent})`; `E_NOTIMPL` for some formats | G3.1, G1.1 | probe-lead |
 | G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | probe-lead |
