@@ -22,7 +22,9 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `capabilities`, `describe`, `doctor`, `version` | cli | directory, contracts, environment checks, build identity |
 | `capture.info` | cli | capture identity: path, size, SHA-256, container kind and (empirical) GPU header layout |
 | `capture.upgrade` | pixtool | migrate an older GPU capture into a new file (`--out`); never modifies the input |
-| `gpu.events` | pixtool | event tree (index, parent, name, Global ID, depth), filters, paging, optional counters |
+| `gpu.info` | PIX API | capture metadata without replay: format, writing PIX version, device, driver, application, queues |
+| `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` |
+| `gpu.event` | PIX API | one event by index or Global ID: marker path and typed API call parameters |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
 | `timing.info` | timing SQLite | capture facts, target process, PIX event threads, API queues |

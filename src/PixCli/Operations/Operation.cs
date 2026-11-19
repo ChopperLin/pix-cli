@@ -24,7 +24,7 @@ public sealed record OperationSpec(
     string Summary,
     string Kind,          // "meta" | "atom" | "wrapper"
     string Effects,       // "none" | "writesLocalArtifacts" | "launchesProcesses"
-    string SourceTier,    // "cli" | "pixtool" | "timing-sqlite" | "automation" | "l2"
+    string SourceTier,    // "cli" | "pixtool" | "timing-sqlite" | "pix-api" | "pix-api | pixtool" | "l2"
     IReadOnlyList<ParameterSpec> Parameters,
     IReadOnlyList<string> MatrixRows)
 {

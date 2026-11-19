@@ -162,6 +162,8 @@ public class PagingTests
 /// </summary>
 public class FixtureOracleTests
 {
+    internal static string? FixturePath(string name) => Fixture(name);
+
     private static string? Fixture(string name)
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)

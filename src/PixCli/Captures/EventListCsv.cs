@@ -5,7 +5,11 @@ using PixCli.Contracts;
 
 namespace PixCli.Captures;
 
-/// <summary>One row of pixtool's save-event-list CSV.</summary>
+/// <summary>
+/// One event of a GPU queue, from pixtool's save-event-list CSV or the PIX API
+/// (PIX_EVENT_INFO). Both were matched row for row on 2610.28 (fixture and game captures).
+/// <see cref="CommandListId"/> exists only on the PIX API path.
+/// </summary>
 public sealed record GpuEvent(
     int Index,
     int Parent,
@@ -14,8 +18,29 @@ public sealed record GpuEvent(
     int Depth,
     int ChildCount,
     IReadOnlyList<string> Path,
-    IReadOnlyList<KeyValuePair<string, string>> Counters)
+    IReadOnlyList<KeyValuePair<string, string>> Counters,
+    long? CommandListId = null)
 {
+    public sealed record Raw(int Index, int Parent, string Name, long? GlobalId, List<KeyValuePair<string, string>> Counters, long? CommandListId = null);
+
+    /// <summary>Derives depth, child count and marker path from (index, parent). Parents must precede children.</summary>
+    public static IReadOnlyList<GpuEvent> BuildTree(IReadOnlyList<Raw> raw)
+    {
+        var depth = new int[raw.Count];
+        var children = new int[raw.Count];
+        var paths = new List<string>[raw.Count];
+        for (int i = 0; i < raw.Count; i++)
+        {
+            if (raw[i].Index != i) throw new PixCliException(ErrorCodes.PixtoolUnparseableOutput, $"event {i} has index {raw[i].Index}; indices must be sequential.");
+            int p = raw[i].Parent;
+            if (p < -1 || p >= i) throw new PixCliException(ErrorCodes.PixtoolUnparseableOutput, $"event {i} parent {p} is not an earlier event.");
+            depth[i] = p < 0 ? 0 : depth[p] + 1;
+            paths[i] = p < 0 ? new List<string>() : new List<string>(paths[p]) { raw[p].Name };
+            if (p >= 0) children[p]++;
+        }
+        return raw.Select((e, i) => new GpuEvent(e.Index, e.Parent, e.Name, e.GlobalId, depth[i], children[i], paths[i], e.Counters, e.CommandListId)).ToList();
+    }
+
     public JsonObject ToJson(bool includePath = true)
     {
         var o = new JsonObject
@@ -27,6 +52,7 @@ public sealed record GpuEvent(
             ["depth"] = Depth,
             ["childCount"] = ChildCount,
         };
+        if (CommandListId is long cl) o["commandListId"] = cl;
         if (includePath) o["path"] = string.Join(" / ", Path);
         if (Counters.Count > 0)
         {
@@ -69,7 +95,7 @@ public static class EventListCsv
         }
         var counterNames = header.Skip(FixedColumns.Length).ToList();
 
-        var raw = new List<(int Index, int Parent, string Name, long? Gid, List<KeyValuePair<string, string>> Counters)>();
+        var raw = new List<GpuEvent.Raw>();
         for (int r = 1; r < lines.Count; r++)
         {
             var f = SplitRow(lines[r]);
@@ -80,20 +106,9 @@ public static class EventListCsv
             if (parent < -1 || parent >= index) throw Unparseable($"row {r} parent {parent} is not an earlier row");
             long? gid = f[3].Length == 0 ? null : long.TryParse(f[3], NumberStyles.None, CultureInfo.InvariantCulture, out long g) ? g : throw Unparseable($"row {r} global id '{f[3]}'");
             var counters = counterNames.Select((n, i) => new KeyValuePair<string, string>(n, f[FixedColumns.Length + i])).ToList();
-            raw.Add((index, parent, f[2], gid, counters));
+            raw.Add(new GpuEvent.Raw(index, parent, f[2], gid, counters));
         }
-
-        var depth = new int[raw.Count];
-        var children = new int[raw.Count];
-        var paths = new List<string>[raw.Count];
-        for (int i = 0; i < raw.Count; i++)
-        {
-            int p = raw[i].Parent;
-            depth[i] = p < 0 ? 0 : depth[p] + 1;
-            paths[i] = p < 0 ? new List<string>() : new List<string>(paths[p]) { raw[p].Name };
-            if (p >= 0) children[p]++;
-        }
-        return raw.Select((e, i) => new GpuEvent(e.Index, e.Parent, e.Name, e.Gid, depth[i], children[i], paths[i], e.Counters)).ToList();
+        return GpuEvent.BuildTree(raw);
     }
 
     private static int ParseInt(string s, int row, string what) =>

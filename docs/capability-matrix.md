@@ -48,8 +48,8 @@ Each row has exactly one status:
 | Layer | Families | Target | Verified |
 |---|---:|---:|---:|
 | X — acquisition | 4 | 4 | 0 |
-| G0 — GPU capture, official slice | 8 | 8 | 2 |
-| G1 — event structure | 5 | 5 | 0 |
+| G0 — GPU capture, official slice | 8 | 8 | 3 |
+| G1 — event structure | 5 | 5 | 2 |
 | G2 — state at event | 8 | 8 | 0 |
 | G3 — resources | 8 | 8 | 1 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
@@ -59,7 +59,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **8** |
+| **Total** | **67** | **63** | **11** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -79,21 +79,21 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P | `save-event-list --counters --counter-groups --queue-name` | P0 | verified (structure, `gpu.events`); counter columns fixture-ready (needs counter permission) |
+| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P / API | `save-event-list --counters --counter-groups --queue-name`; `IPixGpuCaptureQueueInfo::GetEvent` | P0 | verified (structure, `gpu.events`, both sources; API = pixtool row for row on fixture, DLSSRR-OFF 20,980 and DLSSRR-ON 20,896 events); counter columns fixture-ready (needs counter permission) |
 | G0.2 | Counters picker | Counter catalog for this capture and adapter | P / API | `list-counters`; `IPixGpuCaptureCounters::GetCounters/GetCounterGroups` | P0 | probe-lead |
 | G0.3 | Screenshot | Capture-time screenshot PNG | P | `save-screenshot` | P0 | verified (`gpu.screenshot`) |
 | G0.4 | Debug layer replay | Replay validates under debug layer (pass/fail) | P / API (partial) | `run-debug-layer`; `PIX_ANALYSIS_ENABLE_DEBUG_LAYER` (no message API) | P0 | probe-lead |
 | G0.5 | Recapture region | New capture from a Global ID range | P | `recapture-region --start --end` | G0.1 | probe-lead |
 | G0.6 | Export to C++ | Standalone C++ project | P | `export-to-cpp` | P0 | probe-lead |
 | G0.7 | Replay CPU timing | Per-API CPU record time during playback | P | `perform-single-playback --time-cpu` | P0 | probe-lead |
-| G0.8 | Capture info | Capture identity, adapter, OS, producer metadata | API | `IPixGpuCaptureFileInfo`, `GetApplicationDescription`, `IPixCaptureFileConverter::GetGpuCaptureFileFormat`; migration: pixtool `upgrade-gpu-capture` (`capture.upgrade`) | P2 | probe-lead (file identity via `capture.info`; adapter/OS metadata pending) |
+| G0.8 | Capture info | Capture identity, adapter, OS, producer metadata | API | `IPixGpuCaptureFileInfo`, `GetApplicationDescription`, `IPixCaptureFileConverter::GetGpuCaptureFileFormat`; migration: pixtool `upgrade-gpu-capture` (`capture.upgrade`) | P2 | verified (`gpu.info`: format, writing PIX version, device, driver, app, queues; file identity via `capture.info`) |
 
 ## G1 — event structure
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G1.1 | Events view (tree) | Marker / command list / queue hierarchy with spans | API | `PIX_EVENT_INFO.Index/ParentIndex/CommandListId` per queue (fields undocumented; must match pixtool oracle) | P2, G0.1 oracle | probe-lead |
-| G1.2 | Event details | Typed API call parameters | API (partial) / L2 | `PIX_EVENT_INFO.ApiCallData` (untyped string); typed: `EventDetailsView` source | G1.1 | probe-lead |
+| G1.1 | Events view (tree) | Marker / command list / queue hierarchy with spans | API | `PIX_EVENT_INFO.Index/ParentIndex/CommandListId` per queue (fields undocumented; matched the pixtool oracle) | P2, G0.1 oracle | verified (`gpu.events --source api`: tree, all GPU queues, `commandListId`; CPU timeline queue refused, see survey) |
+| G1.2 | Event details | Typed API call parameters | API | `PIX_EVENT_INFO.ApiCallData` (XML: function element, parameters in call order, nested structs) | G1.1 | verified (`gpu.event`: parameters parsed from the XML, raw kept) |
 | G1.3 | API objects | Object inventory, names, types, details | API | `IPixGpuCaptureDocument::GetD3D12ApiObjects` (24 object types) | P2 | probe-lead |
 | G1.4 | Warnings / Checklist | Capture warnings and rule violations | L2 | `TitleWarningsGetRequest`, `ChecklistGetRuleDefinitionsRequest` | P2 | probe-lead |
 | G1.5 | Debug layer messages | Messages with event association | L2 | `D3DDebugMessagesControlViewModel` source | G0.4, G1.1 | probe-lead |

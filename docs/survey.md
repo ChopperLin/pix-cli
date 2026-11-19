@@ -238,3 +238,34 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   the original file"), `DxDmpMcp.exe` (needs ASP.NET Core 10, not installed), agent skills under
   `skills/` and `Tools/DxDmp/agent-kit`. No licence text for `pixapi` found besides `ThirdPartyNotices.txt`.
 - Per-row coverage is in the capability matrix (Source `API`, `API (partial)`, `API-x`).
+
+## PIX API host findings (2026-11-19, `tools/probes/pixapi-probe`, `src/PixApiHost`)
+
+- `PixApiExtensions.PixCreateFactory<IPixFactory>()` works from an external net10.0 process once
+  `SetDllDirectory(<pix dir>)` and an `AssemblyLoadContext.Resolving` handler for `PixApiCsExt.dll`
+  are in place. The helper methods are generic over the requested interface (`riid`).
+- Paths must be absolute: a relative path makes `GetGpuCaptureFileFormat` return `NO_FILE` and
+  `OpenGpuCaptureDocument` fail with `0x8ABC000B`.
+- `GetGpuCaptureFileFormat`: 2505.30 fixture → `PRE2026` (open fails `0x8ABC000F`), 2610.28 and
+  migrated game captures → `2026`. This is the official form of `capture.info`'s layout guess.
+- Opening is a static read: no replay, no `WinPixEngineHost`, and no leftover process. Fixture
+  open 34 ms; DLSSRR-OFF open 1.7 s, all 20,980 events 0.18 s. The run-local copy and the original
+  are byte-identical after close (no delete-on-close as with 2505.30 Automation).
+- `GetQueues` returns an `IPixCollection` of `IPixGpuCaptureQueueInfo`. Besides GPU queues
+  (graphics/compute/copy) every capture has a "CPU Timeline" queue (`PIX_QUEUE_TYPE_CPU`, id 17
+  on both captures). **`GetEvent` on that queue crashed the process (0xC0000005) at index 69 of
+  94,581 on DLSSRR-OFF**; the host refuses CPU queues (`queue.unsupported_by_adapter`).
+- `PIX_EVENT_INFO` on GPU queues, compared with pixtool's CSV (`compare_pixtool.py`):
+  `Index` = CSV first column, `ParentIndex` = Parent (0xFFFFFFFF = root), `GpuId` = Global ID
+  (0xFFFFFFFF = none), `Name` = Name. Fixture 34/34, DLSSRR-OFF 20,980/20,980 (3,109 Global IDs),
+  DLSSRR-ON 20,896/20,896 (3,240). The only differences are names with trailing spaces, which
+  pixtool's CSV trims (the API keeps them) and names with commas, which the CSV quotes.
+  `EffectiveGpuIdIndex` is set on markers (the index of the event whose Global ID stands for the
+  marker); `CommandListId` groups events per command list (0 = queue-level calls).
+- `ApiCallData` is XML: root element = API name, children = parameters in call order (`this`,
+  arguments, `returnValue`), structs nested. Markers have none.
+- `IPixGpuCaptureFileInfo` string pairs include "PIX Version" (the writer): the game captures were
+  written by **PIX 2603.25** (`1.0.260325001-release`) on an RTX 5070 Ti, driver 32.00.0016.1742.
+  They also include machine name, OS, CPU, process id and the application executable.
+- The game captures have four queues: Graphics Queue 0, Copy Queue 0, Compute Queue 0, CPU Timeline.
+  pixtool's event list covers only the default (graphics) queue.

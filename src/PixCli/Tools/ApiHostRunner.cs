@@ -1,0 +1,107 @@
+using System.Text.Json.Nodes;
+using PixCli.Contracts;
+using PixCli.Host;
+
+namespace PixCli.Tools;
+
+/// <summary>
+/// Runs one request in the out-of-process PIX API host (src/PixApiHost, net10.0) with a timeout
+/// and job-object containment. Request and response travel as files in the run directory; the
+/// host's stdout/stderr never reach ours. A crash, hang or leftover child becomes an explicit error.
+/// </summary>
+public sealed class ApiHostRunner
+{
+    public const string HostSchema = "pix-api-host/0.1";
+    public const string HostPathEnvironmentVariable = "PIX_CLI_API_HOST";
+
+    private readonly PixInstallation install;
+    private readonly string runDirectory;
+    private readonly string? hostPath;
+
+    /// <param name="hostPath">Explicit host executable (tests); default <see cref="Locate"/>.</param>
+    public ApiHostRunner(PixInstallation install, string runDirectory, string? hostPath = null)
+    {
+        this.install = install;
+        this.runDirectory = runDirectory;
+        this.hostPath = hostPath;
+    }
+
+    /// <summary>PIX_CLI_API_HOST, else api-host/pix-api-host.exe next to the CLI.</summary>
+    public static string? Locate()
+    {
+        string? env = Environment.GetEnvironmentVariable(HostPathEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(env)) return File.Exists(env) ? Path.GetFullPath(env) : null;
+        string local = Path.Combine(AppContext.BaseDirectory, "api-host", "pix-api-host.exe");
+        return File.Exists(local) ? local : null;
+    }
+
+    public sealed record Result(JsonObject Data, JsonObject Invocation);
+
+    public Result Run(string label, JsonObject request, TimeSpan timeout)
+    {
+        string host = hostPath ?? Locate() ?? throw new PixCliException(ErrorCodes.ApiHostMissing,
+            "pix-api-host.exe was not found next to pix-cli (api-host/) or via " + HostPathEnvironmentVariable + ".",
+            PixCliException.RecoveryAction("build_api_host", "Rebuild the solution (it copies src/PixApiHost into api-host/), or set " + HostPathEnvironmentVariable + "."));
+        string build = install.Admission?.BuildTag ?? throw new PixCliException(ErrorCodes.HostNotAdmitted, "The PIX API host needs an admitted PIX build.");
+
+        string requestPath = Path.Combine(runDirectory, label + ".request.json");
+        string responsePath = Path.Combine(runDirectory, label + ".response.json");
+        File.WriteAllText(requestPath, request.ToJsonString());
+
+        // Five arguments (never exactly one: see AGENTS.md rule 13).
+        var args = new[] { "--pix-dir", install.InstallDir, "--expect-build", build, "--request", requestPath, "--response", responsePath };
+        var result = BoundedProcess.Run(host, args, runDirectory, label, timeout);
+        var invocation = new JsonObject
+        {
+            ["host"] = host,
+            ["requestPath"] = requestPath,
+            ["responsePath"] = File.Exists(responsePath) ? responsePath : null,
+            ["exitCode"] = result.ExitCode,
+            ["timedOut"] = result.TimedOut,
+            ["elapsedMs"] = result.ElapsedMs,
+            ["stderrPath"] = result.StderrPath,
+            ["leftoverProcesses"] = new JsonArray(result.LeftoverProcesses.Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),
+        };
+        var details = new JsonObject { ["invocation"] = invocation };
+
+        if (result.TimedOut)
+            throw new PixCliException(ErrorCodes.ApiHostTimeout, $"The PIX API host did not finish within {timeout.TotalSeconds:0}s and was terminated.",
+                PixCliException.RecoveryAction("retry_with_timeout", "Retry with a larger --timeout-seconds."), details);
+        if (result.LeftoverProcessCount > 0)
+            throw new PixCliException(ErrorCodes.ApiHostFailed, "The PIX API host exited but left child processes behind (terminated with its job).",
+                PixCliException.RecoveryAction("inspect_run_directory", runDirectory), details);
+        if (!File.Exists(responsePath) || result.ExitCode is not (0 or 1))
+        {
+            details["stderrHead"] = result.StderrHead.Length > 2000 ? result.StderrHead[..2000] : result.StderrHead;
+            throw new PixCliException(ErrorCodes.ApiHostCrashed,
+                $"The PIX API host ended without a response (exit code {FormatExit(result.ExitCode)}); PIX crashed inside the host process.",
+                PixCliException.RecoveryAction("inspect_run_directory", result.StderrPath), details);
+        }
+
+        var response = JsonNode.Parse(File.ReadAllText(responsePath))!.AsObject();
+        if (response["schema"]?.GetValue<string>() != HostSchema)
+            throw new PixCliException(ErrorCodes.ApiHostFailed, $"Unexpected host response schema '{response["schema"]}'.", null, details);
+        invocation["pixApi"] = response["pixApi"]?.DeepClone();
+        if (response["ok"]?.GetValue<bool>() == true)
+            return new Result(response["data"]!.AsObject(), invocation);
+
+        var error = response["error"]!.AsObject();
+        details["hostError"] = error.DeepClone();
+        string code = error["code"]?.GetValue<string>() ?? "";
+        string message = error["message"]?.GetValue<string>() ?? "PIX API host request failed.";
+        throw code switch
+        {
+            "capture.needs_migration" => new PixCliException(ErrorCodes.CaptureNeedsMigration, message,
+                PixCliException.RecoveryAction("upgrade_capture", "Run `pix-cli capture.upgrade --capture <path> --out <new.wpix>`, then use the new file."), details),
+            "capture.invalid" => new PixCliException(ErrorCodes.CaptureInvalid, message, null, details),
+            "capture.not_found" => new PixCliException(ErrorCodes.Internal, "The run-local capture copy was not visible to the PIX API: " + message, null, details),
+            "queue.not_found" => new PixCliException(ErrorCodes.QueueNotFound, message,
+                PixCliException.RecoveryAction("list_queues", "Run gpu.info to list queue ids."), details),
+            "queue.unsupported" => new PixCliException(ErrorCodes.QueueUnsupported, message, null, details),
+            "host.build_mismatch" => new PixCliException(ErrorCodes.HostNotAdmitted, message, null, details),
+            _ => new PixCliException(ErrorCodes.ApiHostFailed, $"PIX API request failed ({code}): {message}", null, details),
+        };
+    }
+
+    private static string FormatExit(int? code) => code is int c ? (c < 0 ? $"0x{(uint)c:X8}" : c.ToString()) : "none";
+}

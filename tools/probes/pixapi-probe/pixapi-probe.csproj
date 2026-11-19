@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Probe for the official PIX API SDK (PIX 2610.28+): PixApiCsExt.dll (net10.0, CsWin32
+    projections) over native pixapi.dll. Both are referenced from the PIX install directory and
+    never copied or redistributed. Probe code only (AGENTS.md rule 7); not part of PixCli.slnx
+    because it needs a PIX install to build.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>PixApiProbe</RootNamespace>
+    <PixInstallDir Condition="'$(PixInstallDir)' == ''">C:\Program Files\Microsoft PIX\2610.28</PixInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="PixApiCsExt">
+      <HintPath>$(PixInstallDir)\PixApiCsExt.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

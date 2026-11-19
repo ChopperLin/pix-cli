@@ -1,0 +1,22 @@
+<Project>
+  <!--
+    Builds src/PixApiHost (net10.0) and copies its output to $(OutDir)api-host\, where
+    ApiHostRunner looks for pix-api-host.exe. Imported by pix-cli and its tests. The host is not a
+    ProjectReference because it targets a different runtime than pix-cli (net8.0).
+  -->
+  <PropertyGroup>
+    <PixApiHostProject>$(MSBuildThisFileDirectory)..\src\PixApiHost\PixApiHost.csproj</PixApiHostProject>
+  </PropertyGroup>
+  <Target Name="BuildAndCopyPixApiHost" AfterTargets="Build">
+    <MSBuild Projects="$(PixApiHostProject)" Targets="Build" Properties="Configuration=$(Configuration);Platform=AnyCPU">
+      <Output TaskParameter="TargetOutputs" ItemName="_PixApiHostOutput" />
+    </MSBuild>
+    <PropertyGroup>
+      <_PixApiHostDir>@(_PixApiHostOutput->'%(RootDir)%(Directory)')</_PixApiHostDir>
+    </PropertyGroup>
+    <ItemGroup>
+      <_PixApiHostFiles Include="$(_PixApiHostDir)**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PixApiHostFiles)" DestinationFolder="$(OutDir)api-host\%(RecursiveDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

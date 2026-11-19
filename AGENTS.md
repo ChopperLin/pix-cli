@@ -37,7 +37,12 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     `.local/` or a caller-provided directory.
 12. **Never touch the caller's capture.** Work on a run-local copy when a tool may write next to
     the input. Effectful operations (acquisition, artifact export, edits) are labelled as such.
-13. **L2 host invariants** (proven on 2505.30, see survey; `Microsoft.PIX.Automation` no longer
+13. **PIX API host invariants** (2610.28, `src/PixApiHost`): one request per host process, request
+    and response as files, `--expect-build` checked against `pixapi.dll` and `PixApiCsExt.dll`;
+    pass absolute capture paths (relative ones read as `NO_FILE`); never read the CPU timeline
+    queue's events (`GetEvent` crashed the process on a game capture); PIX types are touched only
+    after the install-directory resolver is in place.
+    **L2 host invariants** (proven on 2505.30, see survey; `Microsoft.PIX.Automation` no longer
     ships in 2610.28, so these are history until a 2610.28 L2 host exists): start `PIXApp` headless yourself, never
     Automation's own hosted path; detach `LayoutManager` from `ActiveDocumentChanged`; preflight
     every capture with `CaptureDocumentIdentity` before Automation `Open` (its error path

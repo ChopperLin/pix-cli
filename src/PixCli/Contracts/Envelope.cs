@@ -22,7 +22,15 @@ public static class ErrorCodes
     public const string CaptureNewerThanHost = "capture.newer_than_host";
     public const string CaptureNeedsMigration = "capture.needs_migration";
     public const string ReplayDeviceRemoved = "replay.device_removed";
+    public const string CaptureInvalid = "capture.invalid";
+    public const string QueueNotFound = "queue.not_found";
+    public const string QueueUnsupported = "queue.unsupported_by_adapter";
+    public const string ApiHostMissing = "api_host.missing";
+    public const string ApiHostTimeout = "api_host.timeout";
+    public const string ApiHostCrashed = "api_host.crashed";
+    public const string ApiHostFailed = "api_host.failed";
     public const string EventNotFound = "event.not_found";
+    public const string EventNameMismatch = "event.name_mismatch";
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";

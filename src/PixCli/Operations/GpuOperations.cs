@@ -18,9 +18,16 @@ internal static class GpuPixtool
         public required CaptureFile Capture { get; init; }
         public required PixInstallation Install { get; init; }
         public required string RunDirectory { get; init; }
-        public required string CopyPath { get; init; }
         public required PixtoolRunner Runner { get; init; }
         public required TimeSpan Timeout { get; init; }
+
+        private string? copyPath;
+
+        /// <summary>
+        /// The run-local copy PIX is allowed to see, made on first use (cache hits never copy).
+        /// PIX may treat an opened path as a temporary capture and delete or rewrite it.
+        /// </summary>
+        public string CopyPath => copyPath ??= Capture.CopyToRunDirectory(RunDirectory);
 
         public PixtoolCommandLine OpenCapture() => new PixtoolCommandLine().Command("open-capture").Positional(CopyPath);
 
@@ -29,7 +36,12 @@ internal static class GpuPixtool
         /// <summary>Deletes only the exact run-local copy (validated location and length), then checks the original.</summary>
         public void Dispose()
         {
-            var copy = new FileInfo(CopyPath);
+            if (copyPath == null)
+            {
+                Capture.VerifyUnchanged();
+                return;
+            }
+            var copy = new FileInfo(copyPath);
             if (copy.Exists
                 && string.Equals(copy.DirectoryName, Path.GetFullPath(RunDirectory), StringComparison.OrdinalIgnoreCase)
                 && copy.Length == Capture.Bytes)
@@ -52,13 +64,11 @@ internal static class GpuPixtool
 
         string runDir = context.Workspace.CreateRunDirectory(operation);
         context.Provenance["runDirectory"] = runDir;
-        string copy = capture.CopyToRunDirectory(runDir);
         return new Run
         {
             Capture = capture,
             Install = install,
             RunDirectory = runDir,
-            CopyPath = copy,
             Runner = new PixtoolRunner(install, runDir),
             Timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
         };
@@ -68,17 +78,23 @@ internal static class GpuPixtool
         (value ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 }
 
-/// <summary>G0.1: event list (tree via parent index), optionally with counter columns.</summary>
+/// <summary>
+/// G0.1 / G1.1: event list (tree via parent index). Source "api" (default): PIX API, no replay,
+/// adds commandListId. Source "pixtool": save-event-list (full replay analysis), needed for counters.
+/// Both sources were matched row for row on 2610.28 (index, parent, name, Global ID).
+/// </summary>
 internal sealed class GpuEventsOperation : IOperation
 {
     public OperationSpec Spec { get; } = new(
         "gpu.events",
-        "Event list of a GPU capture: index, parent, name, Global ID, depth; optional counter columns. Paged.",
-        "atom", "writesLocalArtifacts", "pixtool",
+        "Event list of a GPU capture: index, parent, name, Global ID, depth; optional counter columns (pixtool source). Paged.",
+        "atom", "writesLocalArtifacts", "pix-api | pixtool",
         new[]
         {
             GpuPixtool.Capture,
-            new ParameterSpec("queue-name", "string", false, "Queue whose event list to read. Default: pixtool's default queue."),
+            new ParameterSpec("source", "string", false, "api (PIX API, no replay) or pixtool (save-event-list; replays, required for counters).", "api"),
+            GpuApi.QueueId,
+            new ParameterSpec("queue-name", "string", false, "pixtool source only: queue whose event list to read. Default: pixtool's default queue."),
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
             new ParameterSpec("parent", "int", false, "Only direct children of this event index (-1 for roots)."),
             new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items (have a Global ID); false: only the others."),
@@ -88,7 +104,7 @@ internal sealed class GpuEventsOperation : IOperation
             Page.LimitParameter,
             GpuPixtool.Timeout,
         },
-        new[] { "G0.1" });
+        new[] { "G0.1", "G1.1" });
 
     public JsonNode Execute(OperationContext context)
     {
@@ -97,7 +113,37 @@ internal sealed class GpuEventsOperation : IOperation
         var counters = GpuPixtool.SplitList(context.Args.Get("counters")).ToList();
         var groups = GpuPixtool.SplitList(context.Args.Get("counter-groups")).ToList();
         bool wantsCounters = counters.Count > 0 || groups.Count > 0;
+        string source = context.Args.Get("source") ?? "api";
 
+        IReadOnlyList<GpuEvent> all;
+        JsonNode? queueNode;
+        if (source == "api")
+        {
+            if (wantsCounters || queue != null)
+                throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--counters, --counter-groups and --queue-name need --source pixtool.");
+            GpuApi.Label(context);
+            using var run = GpuPixtool.Prepare(context, Spec.Name);
+            var (q, events) = GpuApi.LoadEvents(context, run, GpuApi.ParseQueueId(context));
+            all = events;
+            queueNode = q.DeepClone();
+        }
+        else if (source == "pixtool")
+        {
+            if (context.Args.Get("queue-id") != null)
+                throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--queue-id needs --source api; use --queue-name with pixtool.");
+            context.Provenance["source"] = "pixtool";
+            all = EventListCsv.Parse(ReadPixtoolCsv(context, queue, counters, groups, wantsCounters));
+            queueNode = queue ?? "default";
+        }
+        else
+        {
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--source must be api or pixtool, got '{source}'.");
+        }
+        return Respond(context, page, all, queueNode);
+    }
+
+    private string ReadPixtoolCsv(OperationContext context, string? queue, List<string> counters, List<string> groups, bool wantsCounters)
+    {
         string csvText;
         string cacheState;
         using (var run = GpuPixtool.Prepare(context, Spec.Name))
@@ -129,8 +175,11 @@ internal sealed class GpuEventsOperation : IOperation
             }
         }
         context.Provenance["cache"] = cacheState;
+        return csvText;
+    }
 
-        var all = EventListCsv.Parse(csvText);
+    private static JsonNode Respond(OperationContext context, Page page, IReadOnlyList<GpuEvent> all, JsonNode? queueNode)
+    {
         IEnumerable<GpuEvent> filtered = all;
         if (context.Args.Get("name-contains") is { } nc)
             filtered = filtered.Where(e => e.Name.Contains(nc, StringComparison.OrdinalIgnoreCase));
@@ -148,10 +197,10 @@ internal sealed class GpuEventsOperation : IOperation
         var list = filtered.ToList();
 
         var result = page.Apply(list, e => e.ToJson(includePath: context.Detail), "events");
-        result["queue"] = queue ?? "default";
+        result["queue"] = queueNode;
         result["eventCountAll"] = all.Count;
         result["counterColumns"] = all.Count > 0 ? all[0].Counters.Count : 0;
-        result["keyNote"] = "Event identity is index + name; globalId exists only for GPU work items. Use globalId with gpu.export-target.";
+        result["keyNote"] = "Event identity is queue + index + name; globalId exists only for GPU work items. Use index or globalId with gpu.event, globalId with gpu.export-target.";
         return result;
     }
 }
