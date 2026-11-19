@@ -74,7 +74,7 @@ internal sealed class GpuCountersOperation : IOperation
                 return o;
             }, "items"),
             ["analysis"] = data["analysis"]?.DeepClone(),
-            ["note"] = "Catalog only; values need counter collection (performance-logging permission). pixtool list-counters additionally lists the four timing columns (EOP/TOP start and duration), which the PIX API serves through CollectTiming (gpu.timing).",
+            ["note"] = "Catalog only; values need counter collection (performance-logging permission). Counter ids are valid only within one analysis session: refer to counters by name. pixtool list-counters additionally lists the four timing columns (EOP/TOP start and duration), which the PIX API serves through CollectTiming (gpu.timing).",
         };
     }
 }

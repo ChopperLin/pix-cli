@@ -55,6 +55,9 @@ internal sealed class AnalysisSink : IPixGpuCaptureAnalysisNotifications
 /// <summary>
 /// Replay (analysis) session over one capture document: local connection, adapter choice,
 /// StartAnalysis with PIX's own incompatibility notifications, always stopped and disconnected.
+/// Sessions are serialized machine-wide through a named mutex held from Start to Dispose:
+/// overlapping analyses on 2610.28 silently changed results (the counter catalog came back with
+/// only the 22 D3D counters, or with 59 extra NVIDIA metrics and different ids, instead of 3,176).
 /// </summary>
 internal sealed class AnalysisSession : IDisposable
 {
@@ -73,6 +76,14 @@ internal sealed class AnalysisSession : IDisposable
     public AnalysisSink Sink { get; } = new();
     public JsonObject Report { get; } = new();
     private bool connected, started;
+    private Mutex? gate;
+
+    /// <summary>Machine-wide name; falls back to the session namespace if Global\ is denied.</summary>
+    private static Mutex OpenGate()
+    {
+        try { return new Mutex(false, @"Global\pix-cli-pix-analysis"); }
+        catch (UnauthorizedAccessException) { return new Mutex(false, @"Local\pix-cli-pix-analysis"); }
+    }
 
     private AnalysisSession(IPixGpuCaptureAnalysis analysis) => Analysis = analysis;
 
@@ -81,6 +92,19 @@ internal sealed class AnalysisSession : IDisposable
     {
         var s = new AnalysisSession(PixApiExtensionsGpuCapture.GetAnalysis(doc));
         var sw = Stopwatch.StartNew();
+        int lockTimeoutMs = request["analysisLockTimeoutMs"]?.GetValue<int>() ?? 15 * 60 * 1000;
+        var gate = OpenGate();
+        bool owned;
+        try { owned = gate.WaitOne(lockTimeoutMs); }
+        catch (AbandonedMutexException) { owned = true; s.Report["analysisLockAbandoned"] = true; }
+        s.Report["analysisLockWaitMs"] = sw.ElapsedMilliseconds;
+        if (!owned)
+        {
+            gate.Dispose();
+            throw new HostException("replay.busy", $"Another PIX analysis held the pix-cli analysis lock for {lockTimeoutMs} ms.", s.Report);
+        }
+        s.gate = gate;
+        sw.Restart();
         try
         {
             var desc = Microsoft.PIX.Extension.DeviceConnection.PIX_CONNECTION_DESC.CreateLocal(default);
@@ -142,5 +166,11 @@ internal sealed class AnalysisSession : IDisposable
         try { if (started) Analysis.StopAnalysis(); } catch (COMException) { }
         try { if (connected) Analysis.Disconnect(); } catch (COMException) { }
         started = connected = false;
+        if (gate != null)
+        {
+            gate.ReleaseMutex();
+            gate.Dispose();
+            gate = null;
+        }
     }
 }

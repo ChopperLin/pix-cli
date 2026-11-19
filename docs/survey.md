@@ -311,6 +311,15 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   timing columns (EOP/TOP start and duration) served by `CollectTiming` in the API.
   `GetDataType` returns 7 for every counter, not a documented `PIX_FORMAT_SPECIFIER_TYPE`
   combination; pix-cli reports it raw. Group descriptions are empty.
+- **Overlapping analyses change results.** Three concurrent `StartAnalysis` sessions on the same
+  machine returned catalogs of 22 (D3D groups only), 3,176 and 3,235 counters; the 3,235 variant
+  adds 59 NVIDIA metrics (async copy engines, LTS/SYSLTS) and gives the shared counters different
+  ids. Status notifications were identical in all cases ("Initializing NVIDIA plugin"), so the
+  degraded result is not detectable from the session. Sequential sessions always returned the
+  same 3,176. The host now holds a machine-wide named mutex (`Global\pix-cli-pix-analysis`)
+  from `StartAnalysis` to `Disconnect`; 12/12 concurrent runs then returned 3,176. Counter ids
+  are therefore only valid within one analysis session: resolve by name in the session that
+  collects.
 
 ## Replay environment (2026-11-19)
 

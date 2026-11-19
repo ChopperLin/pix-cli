@@ -103,6 +103,8 @@ public sealed class ApiHostRunner
             "replay.device_removed" => new PixCliException(ErrorCodes.ReplayDeviceRemoved, message,
                 PixCliException.RecoveryAction("replay_on_matching_gpu", "Run gpu.replay-check; replay on the capture's GPU/driver."), details),
             "replay.failed" => new PixCliException(ErrorCodes.ReplayFailed, message, null, details),
+            "replay.busy" => new PixCliException(ErrorCodes.ReplayBusy, message,
+                PixCliException.RecoveryAction("retry_later", "Another pix-cli replay is running on this machine; retry when it finishes."), details),
             "resource.not_found" => new PixCliException(ErrorCodes.ResourceNotFound, message,
                 PixCliException.RecoveryAction("list_resources", "Run gpu.resources to list apiObjectIds."), details),
             "resource.format_unsupported" => new PixCliException(ErrorCodes.ResourceFormatUnsupported, message, null, details),

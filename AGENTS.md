@@ -41,7 +41,9 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     and response as files, `--expect-build` checked against `pixapi.dll` and `PixApiCsExt.dll`;
     pass absolute capture paths (relative ones read as `NO_FILE`); never read the CPU timeline
     queue's events (`GetEvent` crashed the process on a game capture); PIX types are touched only
-    after the install-directory resolver is in place.
+    after the install-directory resolver is in place. At most one PIX analysis (replay) runs per machine: every
+    `AnalysisSession` holds the `pix-cli-pix-analysis` mutex (overlapping sessions silently
+    returned a different counter catalog).
     **L2 host invariants** (proven on 2505.30, see survey; `Microsoft.PIX.Automation` no longer
     ships in 2610.28, so these are history until a 2610.28 L2 host exists): start `PIXApp` headless yourself, never
     Automation's own hosted path; detach `LayoutManager` from `ActiveDocumentChanged`; preflight

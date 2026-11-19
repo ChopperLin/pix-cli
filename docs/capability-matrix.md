@@ -41,7 +41,8 @@ Each row has exactly one status:
   marker name alone is never an identity (pixtool documents `--marker` as undefined across queues).
 - `ResourceKey` = `CaptureKey` + API object ID (+ subresource where relevant).
 - `TimingKey` = `CaptureKey` + table + row identity from SQLite; counter IDs are per capture and
-  are never hardcoded.
+  are never hardcoded. GPU-capture counter IDs (PIX API) are valid only within one analysis session
+  (they changed between sessions on the same capture); resolve counters by name per session.
 
 ## Completion summary
 
