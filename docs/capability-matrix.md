@@ -50,8 +50,8 @@ Each row has exactly one status:
 | X — acquisition | 4 | 4 | 0 |
 | G0 — GPU capture, official slice | 8 | 8 | 3 |
 | G1 — event structure | 5 | 5 | 2 |
-| G2 — state at event | 8 | 8 | 4 |
-| G3 — resources | 8 | 8 | 2 |
+| G2 — state at event | 8 | 8 | 5 |
+| G3 — resources | 8 | 8 | 5 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
@@ -59,7 +59,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **16** |
+| **Total** | **67** | **63** | **20** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -107,7 +107,7 @@ GPU/driver (see survey).
 | G2.3 | Root parameters | Root signature, root constants, root descriptors | API (partial) | `IPixRootSignature::GetDesc`, `IPixRootConstants`, `IPixRootParameterResourceBinding` | G2.1 | verified, partial (`gpu.state` root signature parameters and root bindings; root constant values return E_INVALIDARG on the static path) |
 | G2.4 | Descriptor heaps | Heap contents, descriptor fields | API (partial) / L2 | `IPixD3D12DescriptorHeap::GetDescriptorHeapDesc`, per-binding heap index; whole heap: `HeapDescriptorFieldsRequest` | G1.3 | probe-lead |
 | G2.5 | Samplers | Sampler descriptions | API | `IPixSampler::GetSamplerDesc`, `IPixStaticSampler` | G2.2 | verified (`gpu.state` sampler and static sampler descriptions) |
-| G2.6 | Shader views | Bound shaders: identity, DXIL/ISA disassembly, HLSL source, PDB status | API | `IPixGpuProgram::GetShaders` → `IPixShader` (hash, `GetPdbHash`) → `GetNodes(IL/ISA/SOURCE_CODE)` | G2.1 | fixture-ready (`gpu.state` shaders: id and stage only; entry point, target, size and hash are empty on the static path; disassembly pending) |
+| G2.6 | Shader views | Bound shaders: identity, DXIL/ISA disassembly, HLSL source, PDB status | API | `IPixGpuProgram::GetShaders` → `IPixShader` → `GetNodes(SOURCE_CODE/IL/ISA)` → `IPixShaderNode::GetCode`; needs a running analysis | G2.1 | verified, partial (`gpu.shader`: entry point, target and HLSL source equal the fixture's `fixture.hlsl` after StartAnalysis; IL/ISA return E_NOTIMPL for the fixture's DXBC and the game's shaders; game source 0x8ABC0031; hash/size empty) |
 | G2.7 | State history | Where a state value was set | L2 | `GpuStateHistoryRequest` | G2.1 | probe-lead |
 | G2.8 | Shader references | Which events use a shader | L2 | `ShaderReferencesRequest` | G2.6 | probe-lead |
 
@@ -117,10 +117,10 @@ GPU/driver (see survey).
 |---|---|---|---|---|---|---|
 | G3.1 | Resources table | Resource inventory and descriptions (format, dims, flags, heap) | API | `GetD3D12Resources` → `IPixD3D12Resource` (desc, clear value, heap info) | G1.3 | verified (`gpu.resources`: fixture oracle; game 91,156 resources) |
 | G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`; fixture, and DLSSRR-OFF draw 347 on driver 617.42) |
-| G3.3 | Resource view (texture) | Any texture subresource at an event | API | `GetTextureBytesFromResource(res, event, {Subresource, Sample, BeforeEvent})`; `E_NOTIMPL` for some formats | G3.1, G1.1 | probe-lead |
-| G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | probe-lead |
+| G3.3 | Resource view (texture) | Any texture subresource at an event | API | `GetTextureBytesFromResource(res, event, {Subresource, Sample, BeforeEvent})`; `E_NOTIMPL` for some formats | G3.1, G1.1 | verified (`gpu.resource`: texture subresource bytes + footprint after/before a work item; fixture RT, checker texture; game replay works with ignore-incompatibilities) |
+| G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | verified, partial (`gpu.resource`: raw buffer bytes; fixture UAV = i*2; typed formatting is the caller's) |
 | G3.5 | Resource history | Read/write events per resource | API (partial) | `IPixD3D12Resource::GetViews` → `GetBindings` → `GetEvent`; `IPixApiParameterResourceBinding` | G3.1, G1.1 | probe-lead |
-| G3.6 | Pixel inspector | Pixel value at a coordinate | W over API | decode G3.3 texture bytes at (x, y) | G3.3 | probe-lead |
+| G3.6 | Pixel inspector | Pixel value at a coordinate | W over API | decode G3.3 texture bytes at (x, y) | G3.3 | verified (`gpu.resource --pixel`: texel decode for common DXGI formats; unsupported formats are explicit) |
 | G3.7 | Pixel history | Per-pixel modification records and kill reasons | L2 | `PixelAddressRequest`, `PixOpGetPixelHistory` | G3.6 | probe-lead |
 | G3.8 | Memory / heaps timeline | Heaps, placement, aliasing, residency | API (partial) / L2 | `IPixD3D12Heap`, `GetHeapOffset`, `IPixTileMappings`; residency/aliasing: `GpuMemoryResourceBindingsRequest` | G3.1 | probe-lead |
 

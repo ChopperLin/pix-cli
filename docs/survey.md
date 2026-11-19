@@ -317,3 +317,24 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   incompatible device is not entry 0x6F), so codes are never mapped by table position.
 - Fixture re-captured on 617.42; the 610.88 captures are kept under `.local/fixtures/drv-610.88/` as
   the "different driver" oracle for `gpu.replay-check`.
+- Shader code (`gpu.shader`, G2.6): on the static document every `GetNodes` call fails with
+  `0x8ABC0024` and `IPixShader` entry point/target are empty. After `StartAnalysis` (a replay) the
+  fixture's VS/PS/CS report `VSMain`/`vs_5_1`, `PSMain`/`ps_5_1`, `CSMain`/`cs_5_1`, and
+  `SOURCE_CODE` returns one node (the HLSL file path) whose text equals `fixture.hlsl` (911 chars);
+  `IL` and `ISA` raise `E_NOTIMPL` (0x80004001) for these FXC sm5.1 (DXBC) shaders. `GetHash`
+  returns an empty array and `GetSize` 0 on both paths. DLSSRR-OFF draw 347 (replayed, 38 s): entry
+  point/target empty, `SOURCE_CODE` fails with `0x8ABC0031` (inferred: no embedded source/PDB in the
+  shipped shaders), `IL`/`ISA` `E_NOTIMPL`. `StartAnalysis` without
+  `PIX_ANALYSIS_FLAG_IGNORE_INCOMPATIBILITIES` returns `0x8ABC006F` for a capture from another
+  driver (fixture taken on 32.0.16.1088) or another GPU (game: RTX 5070 Ti, both on 32.0.16.1742);
+  `gpu.shader` maps it to `replay.incompatible_device` and accepts `--ignore-incompatibilities true`.
+- Resource contents: `GetTextureBytesFromResource(resource, &event, {BeforeEvent, SubresourceIndex,
+  SampleIndex}, IID_IPixTextureSubresource)` returns the subresource bytes with its placed footprint
+  (row pitch, rows); `GetBufferBytesFromResource` returns an `IPixBlob`. Fixture: RT after the clear
+  is uniformly (25,51,76,255); after the draw the triangle shows checker × tint (255,127,64,255) on
+  the clear colour; the checker texture and the compute UAV (i × 2) match. Each read starts its own
+  analysis (~0.7–1.7 s on the fixture).
+- Shader code needs a running analysis: on the static document `GetNodes` fails (0x8ABC0024) and
+  entry point/target are empty; with analysis the fixture's VS/PS/CS report `VSMain`/`vs_5_1` etc.
+  and the SOURCE node is fixture.hlsl verbatim. IL/ISA return E_NOTIMPL for these DXBC (sm5.1)
+  shaders; the game draw returns 0x8ABC0031 for source (probably no embedded source/PDB; unconfirmed).

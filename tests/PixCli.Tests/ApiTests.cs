@@ -214,6 +214,52 @@ public class ApiFixtureOracleTests
     }
 
     [Fact]
+    public void ResourceContentsMatchFixtureOracle()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        string[] flags = { "--analysis-flags", "ignore-incompatibilities" }; // oracle independent of the local driver
+        JsonNode R(params string[] a) => Run(a.Concat(flags).ToArray());
+        static int[] Px(JsonNode d, int i) => d["pixels"]![i]!["value"]!.AsArray().Select(v => v!.GetValue<int>()).ToArray();
+
+        // Render target after its clear: (0.1, 0.2, 0.3, 1) as RGBA8 everywhere.
+        var clear = R("gpu.resource", "--capture", capture, "--workspace", ws, "--global-id", "4", "--expect-name", "ClearRenderTargetView",
+                      "--resource-name", "FixtureOffscreenRT", "--pixel", "0,0;255,255");
+        Assert.Equal(256, clear["footprint"]!["width"]!.GetValue<int>());
+        Assert.Equal(new[] { 25, 51, 76, 255 }, Px(clear, 0));
+        Assert.Equal(new[] { 25, 51, 76, 255 }, Px(clear, 1));
+
+        // After the draw: checker x tint inside the triangle (orange or navy), clear colour outside.
+        var draw = R("gpu.resource", "--capture", capture, "--workspace", ws, "--global-id", "6", "--resource-name", "FixtureOffscreenRT",
+                     "--pixel", "128,100;5,5", "--png", "true");
+        Assert.Contains(Px(draw, 0), new[] { new[] { 255, 127, 64, 255 }, new[] { 0, 0, 64, 255 } }.Select(a => a).ToList(), new IntArrayComparer());
+        Assert.Equal(new[] { 25, 51, 76, 255 }, Px(draw, 1));
+        Assert.Equal(256, draw["png"]!["width"]!.GetValue<int>());
+
+        // Checker texture: white if (x/8 + y/8) is even, else blue.
+        var checker = R("gpu.resource", "--capture", capture, "--workspace", ws, "--global-id", "6", "--resource-name", "FixtureCheckerTex",
+                        "--pixel", "0,0;8,0;9,9;63,0");
+        Assert.Equal(new[] { 255, 255, 255, 255 }, Px(checker, 0));
+        Assert.Equal(new[] { 0, 0, 255, 255 }, Px(checker, 1));
+        Assert.Equal(new[] { 255, 255, 255, 255 }, Px(checker, 2));
+        Assert.Equal(new[] { 0, 0, 255, 255 }, Px(checker, 3));
+
+        // Structured UAV after the dispatch: i * 2.
+        var buffer = R("gpu.resource", "--capture", capture, "--workspace", ws, "--global-id", "2", "--resource-name", "FixtureComputeOut");
+        Assert.Equal("buffer", buffer["kind"]!.GetValue<string>());
+        var bytes = File.ReadAllBytes(buffer["artifact"]!["path"]!.GetValue<string>());
+        var values = Enumerable.Range(0, bytes.Length / 4).Select(i => BitConverter.ToUInt32(bytes, i * 4)).ToArray();
+        Assert.Equal(Enumerable.Range(0, 64).Select(i => (uint)(i * 2)), values);
+    }
+
+    private sealed class IntArrayComparer : IEqualityComparer<int[]>
+    {
+        public bool Equals(int[]? x, int[]? y) => x != null && y != null && x.SequenceEqual(y);
+        public int GetHashCode(int[] a) => a.Aggregate(17, (h, v) => h * 31 + v);
+    }
+
+    [Fact]
     public void CpuQueueIsRefusedExplicitly()
     {
         string? capture = Ready("fixture-gpu.wpix");

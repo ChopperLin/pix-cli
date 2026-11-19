@@ -43,6 +43,7 @@ internal static class Requests
             "gpu.replay-check" => ReplayCheck(doc, request),
             "gpu.timing" => Timing(doc, request),
             "gpu.resource-bytes" => ResourceBytes.Get(doc, Queues(doc), request),
+            "gpu.shader-code" => ShaderCode.Get(doc, request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
