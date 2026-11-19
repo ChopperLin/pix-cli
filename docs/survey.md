@@ -293,6 +293,18 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   static sampler (point, clamp), SRV/RTV/DSV/VBV resources and registers all match the oracle.
   DLSSRR-OFF draw 347: PSO `CTT3/VolCloud/Nubis2Cloud`, 7 root parameters, 13 bound views, ~8 s
   end to end (copy + hash dominate).
+- Resource history (G3.5): `IPixD3D12Resource::GetViews` → `IPixResourceView::GetBindings`
+  lists binding kinds (API parameter with barrier/copy/backbuffer kind, program-bound with stage,
+  root-parameter-bound), but `IPixResourceBinding::GetEvent` fills only `Name`, and that name is
+  the innermost enclosing marker (the event's own name at top level); Index, GpuId,
+  CommandListId and the rest are 0, through both the raw COM call and the extension, with or
+  without a running analysis. Every view of a resource carries the same list (fixture RT: RTV and
+  texture view 5 each; game scratch buffer: 382 views x 788). pix-cli therefore scans work items
+  (`obj#<id>` in `ApiCallData`, plus views bound at draws/dispatches) and reconciles the result
+  against that list by (kind, marker). Gaps: RTV/DSV clears name a descriptor (`res#N`), not the
+  resource; `GetD3D12Resource` throws InvalidCastException for some bound CBVs (7,175 views on
+  DLSSRR-OFF, counted as unknown). Game scan: 3,203 work items, 18 s (texture) to 76 s
+  (scratch buffer with 788 uses).
 
 ## Replay environment (2026-11-19)
 

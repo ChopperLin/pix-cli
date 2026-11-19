@@ -209,7 +209,7 @@ internal static class ProgramState
         return o;
     }
 
-    private static unsafe JsonNode Bindings(IPixResourceView view)
+    internal static unsafe JsonNode Bindings(IPixResourceView view)
     {
         var bindings = PixApiExtensionsGpuCaptureResources.GetResourceBindings(view);
         var arr = new JsonArray();

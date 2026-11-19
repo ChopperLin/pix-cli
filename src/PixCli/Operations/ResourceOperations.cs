@@ -123,7 +123,7 @@ internal sealed class GpuResourceOperation : IOperation
         return bool.TryParse(s, out bool b) ? b : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--{name} must be true or false.");
     }
 
-    private static ulong ResolveByName(OperationContext context, GpuPixtool.Run run, string name)
+    internal static ulong ResolveByName(OperationContext context, GpuPixtool.Run run, string name)
     {
         var inventory = GpuApiInventory.Load(context, run, "gpu.resources");
         var matches = inventory["resources"]!.AsArray().Where(r => r!["name"]?.GetValue<string>() == name).ToList();

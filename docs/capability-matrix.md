@@ -51,7 +51,7 @@ Each row has exactly one status:
 | G0 — GPU capture, official slice | 8 | 8 | 3 |
 | G1 — event structure | 5 | 5 | 2 |
 | G2 — state at event | 8 | 8 | 5 |
-| G3 — resources | 8 | 8 | 5 |
+| G3 — resources | 8 | 8 | 6 |
 | G4 — geometry and shader execution | 5 | 5 | 0 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
@@ -59,7 +59,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **20** |
+| **Total** | **67** | **63** | **21** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -119,7 +119,7 @@ GPU/driver (see survey).
 | G3.2 | Resource view (RTV/depth) | Render target or depth image at an event | P | `save-resource --global-id --rtv / --depth` | G0.1 | verified (`gpu.export-target`; fixture, and DLSSRR-OFF draw 347 on driver 617.42) |
 | G3.3 | Resource view (texture) | Any texture subresource at an event | API | `GetTextureBytesFromResource(res, event, {Subresource, Sample, BeforeEvent})`; `E_NOTIMPL` for some formats | G3.1, G1.1 | verified (`gpu.resource`: texture subresource bytes + footprint after/before a work item; fixture RT, checker texture; game replay works with ignore-incompatibilities) |
 | G3.4 | Buffer view | Buffer bytes with a typed format | API (partial) | `GetBufferBytesFromResource/View` (raw bytes; typed formatting is ours) | G3.1, G1.1 | verified, partial (`gpu.resource`: raw buffer bytes; fixture UAV = i*2; typed formatting is the caller's) |
-| G3.5 | Resource history | Read/write events per resource | API (partial) | `IPixD3D12Resource::GetViews` → `GetBindings` → `GetEvent`; `IPixApiParameterResourceBinding` | G3.1, G1.1 | probe-lead |
+| G3.5 | Resource history | Events that use a resource | API (partial) | Scan of every GPU work item: `ApiCallData` parameters naming `obj#<id>` + `GetProgramState` → `GetResourceViews` → resource; oracle: `IPixD3D12Resource::GetViews` → `GetBindings` (its `GetEvent` sets only the marker name on 2610.28) | G3.1, G1.1, G2.2 | verified, partial (`gpu.resource-history`: fixture all 7 resources equal main.cpp, PIX binding count reconciled; DLSSRR-OFF CloudCoverage_30 3/3, CloudShadow 15/15, scratch buffer 788/788 bindings over 3,203 work items; RTV/DSV clears name a descriptor and stay explicit unmatched candidates) |
 | G3.6 | Pixel inspector | Pixel value at a coordinate | W over API | decode G3.3 texture bytes at (x, y) | G3.3 | verified (`gpu.resource --pixel`: texel decode for common DXGI formats; unsupported formats are explicit) |
 | G3.7 | Pixel history | Per-pixel modification records and kill reasons | L2 | `PixelAddressRequest`, `PixOpGetPixelHistory` | G3.6 | probe-lead |
 | G3.8 | Memory / heaps timeline | Heaps, placement, aliasing, residency | API (partial) / L2 | `IPixD3D12Heap`, `GetHeapOffset`, `IPixTileMappings`; residency/aliasing: `GpuMemoryResourceBindingsRequest` | G3.1 | probe-lead |
