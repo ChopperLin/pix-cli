@@ -34,6 +34,9 @@ public static class ErrorCodes
     public const string EventNotFound = "event.not_found";
     public const string EventNameMismatch = "event.name_mismatch";
     public const string StateUnavailable = "state.unavailable";
+    public const string ResourceNotFound = "resource.not_found";
+    public const string ResourceFormatUnsupported = "resource.format_unsupported";
+    public const string EventNotGpuWork = "event.not_gpu_work";
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
