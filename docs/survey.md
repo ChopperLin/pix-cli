@@ -293,3 +293,14 @@ Capture device: RTX 5070 Ti, driver 32.00.0016.1742; analysis device: RTX 5080, 
   static sampler (point, clamp), SRV/RTV/DSV/VBV resources and registers all match the oracle.
   DLSSRR-OFF draw 347: PSO `CTT3/VolCloud/Nubis2Cloud`, 7 root parameters, 13 bound views, ~8 s
   end to end (copy + hash dominate).
+- Shader code (`gpu.shader`, G2.6): on the static document every `GetNodes` call fails with
+  `0x8ABC0024` and `IPixShader` entry point/target are empty. After `StartAnalysis` (a replay) the
+  fixture's VS/PS/CS report `VSMain`/`vs_5_1`, `PSMain`/`ps_5_1`, `CSMain`/`cs_5_1`, and
+  `SOURCE_CODE` returns one node (the HLSL file path) whose text equals `fixture.hlsl` (911 chars);
+  `IL` and `ISA` raise `E_NOTIMPL` (0x80004001) for these FXC sm5.1 (DXBC) shaders. `GetHash`
+  returns an empty array and `GetSize` 0 on both paths. DLSSRR-OFF draw 347 (replayed, 38 s): entry
+  point/target empty, `SOURCE_CODE` fails with `0x8ABC0031` (inferred: no embedded source/PDB in the
+  shipped shaders), `IL`/`ISA` `E_NOTIMPL`. `StartAnalysis` without
+  `PIX_ANALYSIS_FLAG_IGNORE_INCOMPATIBILITIES` returns `0x8ABC006F` for a capture from another
+  driver (fixture taken on 32.0.16.1088) or another GPU (game: RTX 5070 Ti, both on 32.0.16.1742);
+  `gpu.shader` maps it to `replay.incompatible_device` and accepts `--ignore-incompatibilities true`.

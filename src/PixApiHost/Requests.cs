@@ -40,6 +40,7 @@ internal static class Requests
             "gpu.resources" => Resources(doc),
             "gpu.api-objects" => ApiObjects(doc),
             "gpu.program-state" => ProgramStateRequest(doc, request),
+            "gpu.shader-code" => ShaderCode.Get(doc, request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
