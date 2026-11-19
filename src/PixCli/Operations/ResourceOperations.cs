@@ -14,7 +14,7 @@ internal sealed class GpuResourceOperation : IOperation
 
     public OperationSpec Spec { get; } = new(
         "gpu.resource",
-        "Read a texture subresource or buffer as it is after (or before) one GPU work item: raw bytes + footprint, optional texel values (--pixel) and PNG for 8-bit RGBA/BGRA. Replays.",
+        "Read a texture subresource or buffer as it is after (or before) one GPU work item: raw bytes + footprint, optional texel values (--pixel, incl. BC1-BC7) and PNG for 8-bit RGBA/BGRA and BC1-BC5/BC7. Replays.",
         "atom", "launchesProcesses", GpuApi.Source,
         new[]
         {
@@ -27,7 +27,7 @@ internal sealed class GpuResourceOperation : IOperation
             new ParameterSpec("subresource", "int", false, "Texture subresource index.", "0"),
             new ParameterSpec("before", "bool", false, "true: contents immediately before the event instead of after.", "false"),
             new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] to decode (max 64)."),
-            new ParameterSpec("png", "bool", false, "Also write a PNG (8-bit RGBA/BGRA formats only).", "false"),
+            new ParameterSpec("png", "bool", false, "Also write a PNG (8-bit RGBA/BGRA and BC1-BC5/BC7; not BC6H).", "false"),
             GpuApi.QueueId,
             GpuReplayCheckOperation.Flags,
             GpuReplayCheckOperation.AdapterId,
@@ -104,9 +104,14 @@ internal sealed class GpuResourceOperation : IOperation
             if (png)
             {
                 string pngPath = run.Artifact(label + ".png");
-                result["png"] = TexelDecoder.TryWritePng(bytes, format, width, height, rowPitch, pngPath)
-                    ? PngInfo.Validate(pngPath)
-                    : new JsonObject { ["error"] = "png.unsupported_format", ["format"] = format, ["note"] = "PNG export covers 8-bit RGBA/BGRA; use the raw artifact and footprint." };
+                if (TexelDecoder.TryWritePng(bytes, format, width, height, rowPitch, pngPath, out string? encoding))
+                {
+                    var info = PngInfo.Validate(pngPath);
+                    info["encoding"] = encoding;
+                    result["png"] = info;
+                }
+                else
+                    result["png"] = new JsonObject { ["error"] = "png.unsupported_format", ["format"] = format, ["note"] = "PNG export covers 8-bit RGBA/BGRA and BC1-BC5/BC7 (not BC6H HDR or typeless BC4/BC5/BC6H); use the raw artifact and footprint." };
             }
         }
         else if (pixels.Count > 0)
