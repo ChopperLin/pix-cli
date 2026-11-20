@@ -1799,21 +1799,145 @@ and G6.2 table buffers that live in heaps (PIX API InvalidCastException and a ga
 | # | What the Agent needed | What it did instead | Cost | Severity | Smallest fix |
 |---|---|---|---|---|---|
 | U1 | Map screen / screenshot regions to texture coordinates | Rendered the colour target, saw it upside down, flipped by hand; batch I had silently used unflipped boxes | one wrong conclusion carried for a whole batch | high | `--origin screen` (flip y) on texture-stats / -render / -compare / `--pixel` / pixel-history, plus a check of render-target orientation against the screenshot (both are in pix-cli) |
-| U2 | Know that work is missing from replay (NGX evaluate) before trusting replay reads | Found the RR target by bindings of the next draw, then compared before/after bytes | 3 calls, 1 replay | high | `gpu.marker-work` flag for markers with no shader work whose following first use of a resource is a write-state transition (UAV → RT); or a `replay.invisible_work` warning on reads after such a marker |
+| U2 | Know that work is missing from replay (NGX evaluate) before trusting replay reads | Found the RR target by bindings of the next draw, then compared before/after bytes | 3 calls, 1 replay | high | done (batch V): `gpu.marker-work` flags no_shader_work / no_gpu_work, hasDrawOrDispatch, recorded non-work calls, vendor-extension calls in the subtree and (`--cpu-timeline true`) in the CPU Timeline, the legacy-marker prefix split off; 19253 = no_shader_work, 0 extension calls recorded. Still open: the replay-read warning after such a marker |
 | U3 | Many resources / events per replay | One `gpu.resource` per read (~30 s and one StartAnalysis each) | 41 reads would have been 41 replays | high (TDR exposure) | done: `gpu.resource-batch`. Still open for L2 atoms: one PIX open + StartAnalysis per `gpu.pixel-history` / `gpu.bindings` / `gpu.shader-debug` call (25–45 s each); a multi-resource pixel-history and an L2 request batch are next |
-| U4 | Match passes and resources between two captures (ON vs OFF) | Matched by marker names, PSO names and resource names by hand (object ids differ: 63638 vs 66580) | ~20 calls | high | wrapper `gpu.match --b-capture`: events by marker path + PSO name, resources by debug name + desc |
+| U4 | Match passes and resources between two captures (ON vs OFF) | Matched by marker names, PSO names and resource names by hand (object ids differ: 63638 vs 66580) | ~20 calls | high | done (batch V): `gpu.match --a --b` (events by name + tree position, resources by name + desc, PSOs by co-binding + unique name; evidence, only-a / only-b / ambiguous) |
 | U5 | Which buffer a root CBV / shader table really is | Got InvalidCastException + a garbage size (PIX API) or a heap id (L2) | dead end | medium | report `heap_backed` with the heap id instead of an error; resolve to the placed resource when the GPU VA offset is known; fix `gpu.bindings` sizeBytes (2^64 − offset) |
 | U6 | NaN/Inf in a DXBC shader | Every invocation stopped at a comparison mask | 168 s for 16 invocations, all false | medium | done: marked `all_ones_mask`. Next: skip-and-continue past masks (bounded) |
 | U7 | VS input of an indexed draw | Positions total 0 | 1 replay | medium | done: buffer-order positions + maxIndex. Next: apply BaseVertexLocation / StartIndexLocation from the draw's parameters |
 | U8 | Statistics without sentinel texels; a texel's value from an artifact | 1×1 regions; sentinel 65,024 dominated means | minutes | medium | done: `--exclude-at-least`, `--pixel` |
-| U9 | Compare two buffers (light data ON vs OFF) | Read both with `gpu.resource-batch`, diffed float4s in Python | 2 replays + hand code | medium | wrapper `gpu.buffer-compare` over two buffer artifacts with an element format (e.g. float4, stride) → differing elements, first N |
-| U10 | Resource usages in a Global ID range | Paged all 373 usages of `_CameraColorAttachment` | 2 × 13 s | medium | `--from-global-id / --to-global-id` on `gpu.resource-history` |
+| U9 | Compare two buffers (light data ON vs OFF) | Read both with `gpu.resource-batch`, diffed float4s in Python | 2 replays + hand code | medium | done (batch V): `gpu.buffer-compare` over two artifacts with an element format, stride and offsets; `.buffer.json` sidecars for buffer reads |
+| U10 | Resource usages in a Global ID range | Paged all 373 usages of `_CameraColorAttachment` | 2 × 13 s | medium | done (batch V): `gpu.resource-history --from-global-id / --to-global-id` |
 | U11 | Which compute thread wrote a texel (to debug it) | Pixel history names the dispatch but not the thread; ExecuteIndirect over a compacted list hides the mapping | not done | medium | none in PIX; proposal: debug the dispatch's threads whose output address matches (needs a UAV-write trace PIX does not offer) |
 | U12 | All steps of one shader-debug trace | The CLI pages steps, each page re-runs the trace; the full list is only in the host response file | 46 s per page | low | write the full step list as a run artifact and page from it |
-| U13 | Bounded acceleration-structure output | `gpu.acceleration-structure` returned all 902 BLAS (889 KB) | — | low | page `bottomLevel` like `instances` |
-| U14 | Subtree of a marker; marker-tree diff of two captures | Paged the whole event list (42 calls, 6 s) and walked it in Python | 6 s | low | `gpu.events --subtree <index>` and a tree diff in U4's wrapper |
+| U13 | Bounded acceleration-structure output | `gpu.acceleration-structure` returned all 902 BLAS (889 KB) | — | low | done (batch V): `--max-bottom-level` / `--bottom-level-cursor`; game run pending (replays) |
+| U14 | Subtree of a marker; marker-tree diff of two captures | Paged the whole event list (42 calls, 6 s) and walked it in Python | 6 s | low | done (batch V): `gpu.events --subtree <index> [--subtree-depth]`; marker-tree diff = `gpu.match --view marker-tree` |
 | U15 | Engine gone when the CLI returns | `WinPixEngineHost.exe` was still listed right after 5 of 13 L2 replays; gone within ~5 s | none observed | low | bounded wait for the engine's exit in the L2 host teardown (rule 8) |
-| U16 | Sampler LOD range | PIX API and heap view disagree | — | low | report both with sources; prefer the heap view for heap samplers |
-| U17 | Descriptor-heap cross-check on a two-heap binding set | `crossCheck.agreeing 0 of 20`: SRV/UAV indices of the other heap counted as disagreeing | — | low | count bindings outside the requested heap as not applicable |
-| U18 | Warnings that point to CPU Timeline rows | Links stay text (`#93240 (CPU Timeline)`) | — | low | resolve through `gpu.cpu-timeline` events |
-| U19 | Pipeline view of a DispatchRays | `gpu.state` → `state.unavailable` | — | low | recovery action pointing to `gpu.shader-tables` / `gpu.bindings` |
+| U16 | Sampler LOD range | PIX API and heap view disagree | — | low | done (batch V): `gpu.descriptor-heaps` crossCheck lists both sources per sampler field with agreement |
+| U17 | Descriptor-heap cross-check on a two-heap binding set | `crossCheck.agreeing 0 of 20`: SRV/UAV indices of the other heap counted as disagreeing | — | low | done (batch V): other-heap-type and out-of-range bindings counted as notApplicable |
+| U18 | Warnings that point to CPU Timeline rows | Links stay text (`#93240 (CPU Timeline)`) | — | low | done (batch V): `gpu.warnings --resolve-cpu-links` (cached / true / false) attaches the CPU Timeline row |
+| U19 | Pipeline view of a DispatchRays | `gpu.state` → `state.unavailable` | — | low | done (batch V): recovery action naming `gpu.shader-tables` / `gpu.bindings` / `gpu.acceleration-structure` |
+
+## Batch V (2026-11-20): static / wrapper gaps from batch U (U2, U4, U9, U10, U13, U14, U16–U19)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), workspace `.local/ws-agentV` (deleted afterwards), captures
+`game-2610/DLSSRR-ON.wpix` / `DLSSRR-OFF.wpix` and the fixtures. **No replay of any kind**: only PIX API
+static document reads (event lists, resources, program state, descriptor-heap bindings) and L2 requests
+PIX answers without an analysis (`gpu.descriptor-heaps`, `gpu.cpu-timeline`, both `startAnalysis: false`),
+under the usual `pix-cli-pix-analysis` lock. Another agent was the sole GPU user.
+
+### Added
+
+- **`gpu.events --subtree <index> [--subtree-depth n]`** (U14): the root and its descendants in event
+  order, depth-bounded relative to the root, paged, combined with the other filters; `subtree` reports the
+  root, the subtree's event and work-item counts. DLSSRR-ON 19253 (`nv.ngx.dlssd.Evaluate`): 91 events,
+  89 work items, in one call instead of paging the 20,896-event list.
+- **`gpu.match --a <capture> --b <capture>`** (U4, U14; wrapper over the PIX API, no replay). Views
+  `summary`, `events`, `work-items`, `resources`, `psos`, `marker-tree`; filters `--status`,
+  `--name-contains`, `--a-id` / `--b-id`; paged. Rules (each pair carries its rule as evidence):
+  - events (markers and work items = events with children or a Global ID; state calls are not
+    matched) top-down under paired parents by exact name: once on each side → `unique_name`; n times on
+    each side → `ordinal_equal_count`, but only when every k-th pair follows the same number of uniquely
+    named siblings on both sides; different counts → every candidate `ambiguous` (candidates listed);
+    absent on the other side → `only-a` / `only-b`; descendants inherit (`parent_only_in_a`,
+    `parent_ambiguous`, ...).
+  - resources by exact debug name (unique on both sides), else name + `D3D12_RESOURCE_DESC` unique within
+    the name on both sides (`name_and_desc`), else ambiguous; unnamed resources counted, not matched.
+  - PSOs from a new static PIX API host request `gpu.work-item-pipelines` (GetProgramState → generic
+    pipeline → pipeline state at every shader work item, cached per capture; the PIX API has no PSO
+    inventory): `co_bound` when every paired work item binding psoA binds psoB and vice versa and the
+    names are equal; co-bound with another name or several partners → ambiguous; the remaining PSOs pair
+    by a name unique on both sides.
+  - marker-tree diff: markers by full marker path, counts per side, `both` / `only-a` / `only-b`;
+    the summary lists the outermost one-sided paths.
+  DLSSRR-ON (A) vs -OFF (B), cold workspace 36 s (two capture copies 3.3 s each, three static host
+  requests per side), then 0.2–2.7 s per view:
+  | Oracle (batch U) | gpu.match |
+  |---|---|
+  | DispatchRays ON 2779 ↔ OFF 2654 | paired, `unique_name` under paired ExecuteIndirect 17679 ↔ 17709 |
+  | `_ReflectionTracedBuffer` obj 63638 ↔ 66580 | paired, `unique_name`, desc equal |
+  | RaytracingDeferred 2782 / 2806 ↔ 2657 / 2681, DeferredLighting 2849 ↔ 2732 | paired (unique_name / ordinal_equal_count) |
+  | OFF-only Reflection Denoising pipeline | marker tree only-b: `… / ExecuteRenderGraph / Reflection Denoising` (also `DLSS`, `_ReflectionCamera`) |
+  | ON-only "DLSS RR Prepare Guide Buffers" | only-a (with `DLSS_RR`, `Render GI Shadowmap`, `GPUCulling_MainLightGIShadow_4353`, `PlayerEndOfFrame`); 2823 and PSO 92181 only-a |
+  Totals: events 1,917 paired / 389 only-a / 192 only-b / 2,721 ambiguous (work items 1,570 / 376 / 170 /
+  2,663: mostly batched draws whose counts differ between the frames); markers 347 / 13 / 22 / 58;
+  marker paths 281 both (10 with different counts), 11 only-a, 21 only-b; resources 74,143 paired,
+  33,003 ambiguous (e.g. 6,376 `Sprite-Mesh-VB`), 325 / 214 one-sided; PSOs 332 paired, 282 ambiguous,
+  14 / 14 one-sided (500 / 474 PSOs bound at shader work items; 2 work items per side without a generic
+  pipeline: the DispatchRays and one other).
+- **`gpu.resource-history --from-global-id / --to-global-id`** (U10): inclusive bound on the listed usages;
+  `globalIdRange` gives in-range and total counts; the reconciliation stays over the whole resource.
+  `_CameraColorAttachment_1920x1080_R16G16B16A16_SFloat_Tex2D` (63623): 373 usages (= batch U), 66 in
+  2800..3100, in one call (14 s, the host scan is unchanged).
+- **`gpu.acceleration-structure --max-bottom-level` (default 32) / `--bottom-level-cursor`** (U13): pages
+  `bottomLevel` like `instances` (exact total, items keep PIX's BLAS index that `instances[].blasIndex`
+  refers to, `nextCursor`). The atom replays, so the game check (902 BLAS) is left to the GPU agent;
+  paging is unit-tested (`BottomLevelPagesLikeInstances`).
+- **`gpu.buffer-compare --a-artifact --b-artifact --format <float|uint|int|half>[2-4]`** (U9; wrapper,
+  starts no PIX process): `--stride`, `--offset`, `--b-offset`, `--count`, `--abs-tolerance` (float formats;
+  default exact per-component bits); element counts per side, differing / equal, only-in-A / only-in-B,
+  trailing bytes, padding differences, per-component differing counts and max |a−b|, differing index
+  ranges, paged differences with both values (NaN / Inf as strings). `gpu.resource` and
+  `gpu.resource-batch` now write a `.buffer.json` identity sidecar (capture, event, resource, before/after,
+  SHA-256) for buffer reads; a sidecar is verified, a file without one has identity `unknown`. Oracle on the
+  batch U artifacts (no sidecar; no new replay): ON obj 1534 after 2849 vs OFF obj 185 after 2732 →
+  **297 of 1,098 float4s differ** (= batch U's hand diff), 58 ranges, element 0 = (70.1, 98.6, 220.1,
+  220.1) vs (2000, 146.5, 617.8, 2000).
+- **`gpu.marker-work`** (U2): per marker `hasDrawOrDispatch`, `flags` (`no_gpu_work`, `no_shader_work`,
+  `vendor_extension_calls_recorded`), `recordedNonWorkCalls` / names (leaf calls without a Global ID),
+  `vendorExtensionCallsRecorded` / names (call names starting with NvAPI, NGX, AGS, AmdExt, INTC, ...),
+  `markerName` with PIX's `<deprecated - use pix3.h instead>` prefix split off (PIX shows it for markers not
+  written in the pix3.h format), and with `--index … --cpu-timeline true` the same vendor scan over PIX's
+  CPU Timeline (frame-wide; L2 static, cached). DLSSRR-ON 19253: `no_shader_work`, 85 barriers, 2
+  ClearUnorderedAccessViewUint (3100, 3101), 2 CopyBufferRegion, 1 non-work call (OMSetBlendFactor), 0
+  vendor extension calls in the event list and in all 94,683 CPU Timeline events (the CPU context holds
+  only D3D12 device / queue calls: SetAnsiName, ModifyDescriptors, Create*, ExecuteCommandLists, ...).
+  **PIX records nothing of NGX's work except the legacy-format marker and the barriers / clears / copies
+  NGX issued through the title's command list**; the list mode finds 16 outermost no-shader-work markers
+  (`DLSS_RR` 19249 among Setup / Clear / Readback passes), so the flag is a fact to combine, not a verdict.
+- **`gpu.descriptor-heaps` cross-check** (U16, U17): the requested heap is classified from its rows
+  (`sampler` / `cbv_srv_uav` / `unknown`); bindings of the other heap type or with an index beyond the
+  heap's rows are `notApplicable` (not disagreements); indices not probed are `notProbed`. Sampler bindings
+  are compared field by field with both sources kept (`pixApi` = GetSamplerDesc, which the PIX API host now
+  returns per sampler binding; `descriptorHeapView` = PIX's heap row; enum prefixes stripped, numbers at the
+  heap view's 6-digit precision, FLT_MAX). DLSSRR-ON 2823: heap 41319 → sampler heap, 20 SRV/UAV bindings
+  not applicable (batch U: "0 of 20 agreeing"), sampler index 5: 8 fields agree, **MinLOD 0 vs
+  -3.40282e+38f and MaxLOD 0 vs FLT_MAX** disagree (both reported, neither preferred); heap 41320 →
+  cbv_srv_uav, 20 of 20 agree, the sampler not applicable. `gpu.state`'s note says its LOD values are the
+  PIX API's.
+- **`gpu.warnings --resolve-cpu-links cached|true|false`** (U18): cells linking to a CPU Timeline row
+  (`EVENT_LIST_BY_QUEUE_ID`, cpu engine context; PIX's `queueId` there is the row index) get
+  `cpuTimelineEvent` (index, name, parent, Global ID, Moment, parsed API call) from `gpu.cpu-timeline`'s
+  cached static answer (`cached`, default: only if this workspace has it; `true`: run it; `false`: off),
+  with `cpuTimelineLinks` counts (resolved / notCpuContext / notFound). Unit-tested; the warnings atom
+  replays, so the game run was not repeated. Checked against the data instead: DLSSRR-ON's batch U links
+  #93240 / 93242 / 93244 / 93245 are ExecuteCommandLists rows (1, 1, 1 and 39 command lists) in the CPU
+  Timeline this batch cached.
+- **`gpu.state` on a DispatchRays / DispatchGraph** (U19): `state.unavailable` keeps PIX's message and
+  carries a recovery action naming `gpu.shader-tables`, `gpu.bindings`, `gpu.acceleration-structure`
+  (resp. `gpu.work-graph`) with the Global ID. DLSSRR-ON 2779: "PIX reports program type
+  D3D12_PROGRAM_TYPE_RAYTRACING_PIPELINE … but no generic pipeline" + that recovery.
+- Provenance: a second capture's run-local copy is recorded under its own key (`captureCopyB`), so
+  `gpu.match` and `gpu.texture-compare` no longer overwrite side A's copy record.
+
+### Tests (no replay)
+
+`BatchVPureTests` (11: subtree, range filter, bottom-level paging, buffer comparison incl. tolerance,
+padding, size mismatch and sidecar verification, legacy marker / vendor names, heap cross-check incl. the
+2823 shape, state recovery, CPU Timeline link resolution, event / resource / PSO pairing and marker-tree
+diff) and `BatchVFixtureTests` (5: `gpu.events --subtree`, resource-history range, marker-work flags,
+`gpu.match` RT fixture vs its work-graph variant, PSO pairing fixture-gpu vs fixture-fault), plus the
+touched static tests (`DescriptorHeapsMatchFixture`, `MarkerWorkCountsFixtureWork`,
+`CpuTimelineMatchesFixtureSubmissions`, `StateAtDrawMatchesFixtureOracle`, `ResourceHistoryFixtureTests`,
+...): 29 / 29 pass.
+
+### Left for the GPU agent (needs a replay)
+
+- U13 on the game: `gpu.acceleration-structure --global-id 2779 --max-bottom-level 32` on DLSSRR-ON
+  (expect `bottomLevel.total` 902, 32 items, `nextCursor` 32).
+- `.buffer.json` sidecars are written by `gpu.resource` / `gpu.resource-batch` (replays): a re-read of the
+  light buffers would give `gpu.buffer-compare` verified identities; `ResourceContentsMatchFixtureOracle`
+  and `ResourceBatchReadsEqualSingleReadsInOneSession` exercise the write path but were not run here.
+- U18 end to end: `gpu.warnings --group warnings-analysis --resolve-cpu-links true` on DLSSRR-ON.
+- Still open from batch U: U1, U3 (L2 batches), U5, U6 (skip-and-continue), U7 (base vertex), U11,
+  U12, U15; U2's "warning on replay reads after such a marker".

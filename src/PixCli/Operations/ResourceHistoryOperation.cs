@@ -23,6 +23,8 @@ internal sealed class GpuResourceHistoryOperation : IOperation
             new ParameterSpec("resource-name", "string", false, "Exact debug name; must identify exactly one resource."),
             new ParameterSpec("queue-id", "int", false, "Only this PIX API queue (from gpu.info). Default: every GPU queue."),
             new ParameterSpec("include-pix-bindings", "bool", false, "Also return PIX's raw per-view binding list.", "false"),
+            new ParameterSpec("from-global-id", "int", false, "Only usages with Global ID >= this (inclusive). The reconciliation stays over the whole resource."),
+            new ParameterSpec("to-global-id", "int", false, "Only usages with Global ID <= this (inclusive)."),
             Page.CursorParameter,
             Page.LimitParameter,
             GpuPixtool.Timeout,
@@ -39,6 +41,9 @@ internal sealed class GpuResourceHistoryOperation : IOperation
             && (bool.TryParse(s, out bool b) ? b : throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--include-pix-bindings must be true or false."));
         uint? queueId = GpuApi.ParseQueueId(context);
         var page = Page.From(context);
+        long? fromGid = OptionalGlobalId(context, "from-global-id"), toGid = OptionalGlobalId(context, "to-global-id");
+        if (fromGid != null && toGid != null && fromGid > toGid)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--from-global-id {fromGid} is greater than --to-global-id {toGid}.");
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         ulong resourceId = idArg != null
@@ -49,11 +54,21 @@ internal sealed class GpuResourceHistoryOperation : IOperation
         if (queueId != null) request["queueId"] = queueId.Value;
         var data = GpuApi.Request(context, run, "resource-history", request);
 
-        var usages = data["usages"]!.AsArray().Select(u => u!).ToList();
+        var allUsages = data["usages"]!.AsArray().Select(u => u!).ToList();
+        var usages = InRange(allUsages, fromGid, toGid);
         var result = new JsonObject
         {
             ["resource"] = data["resource"]!.DeepClone(),
             ["scope"] = data["scope"]!.DeepClone(),
+            ["globalIdRange"] = fromGid == null && toGid == null ? null : new JsonObject
+            {
+                ["from"] = fromGid,
+                ["to"] = toGid,
+                ["inclusive"] = true,
+                ["usagesInRange"] = usages.Count,
+                ["usagesAll"] = allUsages.Count,
+                ["note"] = "usages.total counts the range; the reconciliation below is over all usages of the resource.",
+            },
             ["usages"] = page.Apply(usages, u => u.DeepClone(), "items"),
             ["reconciliation"] = data["reconciliation"]!.DeepClone(),
             ["note"] = "Usages are exact matches: API call parameters naming the resource (obj#id) and views bound at the work item. "
@@ -64,4 +79,14 @@ internal sealed class GpuResourceHistoryOperation : IOperation
         result["hostTimings"] = data["timings"]?.DeepClone();
         return result;
     }
+
+    private static long? OptionalGlobalId(OperationContext context, string name) =>
+        context.Args.Get(name) is { } s
+            ? (long.TryParse(s, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long v) ? v
+                : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--{name} must be a non-negative integer, got '{s}'."))
+            : null;
+
+    /// <summary>Usages whose Global ID lies in [from, to] (either bound optional). Order is kept.</summary>
+    internal static List<JsonNode> InRange(IReadOnlyList<JsonNode> usages, long? from, long? to) =>
+        usages.Where(u => u["globalId"] is JsonValue g && g.GetValue<long>() is long gid && (from == null || gid >= from) && (to == null || gid <= to)).ToList();
 }

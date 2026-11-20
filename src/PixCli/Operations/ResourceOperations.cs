@@ -121,6 +121,12 @@ internal sealed class GpuResourceOperation : IOperation
         {
             throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--pixel applies to textures; this resource is a buffer (use the raw artifact).");
         }
+        else
+        {
+            // Identity sidecar: gpu.buffer-compare reduces this .bin with --a-artifact / --b-artifact, without another replay.
+            BufferArtifacts.WriteSidecar(binPath, run, context, queue, ev, data, before);
+            result["bufferArtifact"] = BufferArtifacts.SidecarPath(binPath);
+        }
         result["analysis"] = data["analysis"]?.DeepClone();
         return result;
     }
@@ -311,6 +317,11 @@ internal sealed class GpuResourceBatchOperation : IOperation
                 item["textureArtifact"] = Path.ChangeExtension(bin, null) + ".texture.json";
                 if (pixels.Count > 0)
                     item["pixels"] = DecodePixels(bytes, fp, r.InterpretAs ?? interpretAs, normalize, pixels);
+            }
+            else
+            {
+                BufferArtifacts.WriteSidecar(bin, run, context, queue, ev, h, r.Before);
+                item["bufferArtifact"] = BufferArtifacts.SidecarPath(bin);
             }
             items.Add(item);
         }

@@ -109,7 +109,8 @@ internal sealed class GpuDescriptorHeapsOperation : IOperation
                 ["truncated"] = next < total,
                 ["items"] = new JsonArray(descriptors),
             };
-            result["crossCheck"] = CrossCheck(api, c["probes"]!.AsArray().Select(p => Descriptor(p!.AsObject())).ToList(), heapId.Value);
+            var rowsSeen = descriptors.Select(d => d!.AsObject()).Concat(c["probes"]!.AsArray().Select(p => Descriptor(p!.AsObject()))).ToList();
+            result["crossCheck"] = CrossCheck(api, c["probes"]!.AsArray().Select(p => Descriptor(p!.AsObject())).ToList(), heapId.Value, total, HeapKind(rowsSeen));
             result["shape"] = c["shape"]?.DeepClone();
         }
         result["session"] = data["session"]?.DeepClone();
@@ -181,57 +182,194 @@ internal sealed class GpuDescriptorHeapsOperation : IOperation
     }
 
     /// <summary>
-    /// Each descriptor-table binding the PIX API reports (heap index i, resource R) against this heap's
-    /// descriptor i. The API does not name the heap (GetDescriptorHeap answers 0x80070490 on 2610.28),
-    /// so a disagreement can also mean the binding reads another heap; it is reported, never resolved.
+    /// What the heap holds, from the kinds of the rows read (this page and the probed indices):
+    /// "sampler" (only Sampler rows), "cbv_srv_uav" (only view rows), else "unknown".
     /// </summary>
-    private static JsonObject CrossCheck(JsonObject? api, List<JsonObject> probes, ulong heapId)
+    internal static string HeapKind(IEnumerable<JsonObject> rows)
+    {
+        bool sampler = false, view = false;
+        foreach (var r in rows)
+        {
+            string k = r["kind"]?.GetValue<string>() ?? "";
+            if (k.Length == 0) continue;
+            if (k.Contains("Sampler", StringComparison.OrdinalIgnoreCase)) sampler = true; else view = true;
+        }
+        return sampler == view ? "unknown" : sampler ? "sampler" : "cbv_srv_uav";
+    }
+
+    /// <summary>
+    /// Each descriptor-table binding the PIX API reports (heap index i, resource R) against this heap's
+    /// descriptor i. The API does not name the heap (GetDescriptorHeap answers 0x80070490 on 2610.28).
+    /// A binding cannot read this heap when its view type belongs to the other heap type (sampler vs
+    /// CBV/SRV/UAV) or its index is beyond this heap's rows: such bindings are not applicable, not
+    /// disagreements. Sampler bindings are compared field by field (PIX API GetSamplerDesc vs PIX's
+    /// descriptor-heap view), with both values kept: the two sources can differ (MinLOD / MaxLOD on 2610.28).
+    /// </summary>
+    internal static JsonObject CrossCheck(JsonObject? api, List<JsonObject> probes, ulong heapId, long heapRows, string heapKind)
     {
         if (api?["state"]?.GetValue<string>() != "available")
             return new JsonObject { ["state"] = "not checked", ["reason"] = "no PIX API program state at this event" };
         var rows = new JsonArray();
-        int agree = 0, total = 0;
+        int agree = 0, total = 0, notApplicable = 0, notProbed = 0, samplersCompared = 0, samplersAgreeing = 0;
+        var fieldDisagreements = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var b in api["bindings"]!.AsArray())
         {
             if (b!["descriptorHeapIndex"]?.GetValueKind() != System.Text.Json.JsonValueKind.Number) continue;
             uint i = b["descriptorHeapIndex"]!.GetValue<uint>();
-            ulong? apiRes = b["resource"]?["apiObjectId"]?.GetValue<ulong>();
-            var d = probes.FirstOrDefault(p => p["index"]!.GetValue<uint>() == i);
-            ulong? heapRes = d?["resourceApiObjectId"]?.GetValue<ulong>();
-            if (b["viewType"]?.GetValue<string>() == "PIX_RESOURCE_SAMPLER")
-            {
-                // Samplers name no resource, so there is nothing to compare by identity.
-                rows.Add(new JsonObject
-                {
-                    ["slot"] = b["slot"]!.DeepClone(), ["viewType"] = b["viewType"]!.DeepClone(), ["stage"] = b["stage"]?.DeepClone(),
-                    ["rootParameterIndex"] = b["rootParameterIndex"]?.DeepClone(), ["descriptorHeapIndex"] = i,
-                    ["agrees"] = null, ["state"] = "not compared (sampler: no resource identity)",
-                });
-                continue;
-            }
-            total++;
-            bool ok = d != null && apiRes != null && apiRes == heapRes;
-            if (ok) agree++;
-            rows.Add(new JsonObject
+            bool isSampler = b["viewType"]?.GetValue<string>() == "PIX_RESOURCE_SAMPLER";
+            var row = new JsonObject
             {
                 ["slot"] = b["slot"]!.DeepClone(),
                 ["viewType"] = b["viewType"]!.DeepClone(),
                 ["stage"] = b["stage"]?.DeepClone(),
                 ["rootParameterIndex"] = b["rootParameterIndex"]?.DeepClone(),
                 ["descriptorHeapIndex"] = i,
-                ["apiResourceApiObjectId"] = apiRes,
-                ["heapDescriptorKind"] = d?["kind"]?.DeepClone(),
-                ["heapResourceApiObjectId"] = heapRes,
-                ["agrees"] = ok,
-                ["state"] = d == null ? "index outside this heap" : ok ? "same resource" : "differs (the binding may read another heap)",
-            });
+            };
+            rows.Add(row);
+            if (heapKind != "unknown" && (heapKind == "sampler") != isSampler)
+            {
+                notApplicable++;
+                row["agrees"] = null;
+                row["state"] = $"not applicable: a {(isSampler ? "sampler" : "CBV/SRV/UAV")} binding reads a {(isSampler ? "sampler" : "CBV/SRV/UAV")} heap; heap {heapId} holds {(heapKind == "sampler" ? "samplers" : "CBV/SRV/UAV descriptors")}";
+                continue;
+            }
+            if (i >= heapRows)
+            {
+                notApplicable++;
+                row["agrees"] = null;
+                row["state"] = $"not applicable: index {i} is beyond heap {heapId}'s {heapRows} rows, so the binding reads another heap";
+                continue;
+            }
+            var d = probes.FirstOrDefault(p => p["index"]!.GetValue<uint>() == i);
+            if (d == null)
+            {
+                notProbed++;
+                row["agrees"] = null;
+                row["state"] = "not probed (more distinct indices than the probe bound)";
+                continue;
+            }
+            row["heapDescriptorKind"] = d["kind"]?.DeepClone();
+            if (isSampler)
+            {
+                var cmp = CompareSampler(b["samplerDesc"] as JsonObject, d);
+                row["samplerFields"] = cmp.Fields;
+                row["agrees"] = cmp.Agrees;
+                row["state"] = cmp.Agrees switch
+                {
+                    true => "same sampler description in both sources",
+                    false => "sampler fields differ between the PIX API and PIX's descriptor-heap view (both kept)",
+                    null => "not compared (no PIX API sampler description)",
+                };
+                if (cmp.Agrees != null)
+                {
+                    samplersCompared++;
+                    if (cmp.Agrees == true) samplersAgreeing++;
+                    foreach (var f in cmp.Fields.Where(f => f!["agrees"]?.GetValue<bool>() == false))
+                        fieldDisagreements[f!["field"]!.GetValue<string>()] = fieldDisagreements.GetValueOrDefault(f["field"]!.GetValue<string>()) + 1;
+                }
+                continue;
+            }
+            ulong? apiRes = b["resource"]?["apiObjectId"]?.GetValue<ulong>();
+            ulong? heapRes = d["resourceApiObjectId"]?.GetValue<ulong>();
+            total++;
+            bool ok = apiRes != null && apiRes == heapRes;
+            if (ok) agree++;
+            row["apiResourceApiObjectId"] = apiRes;
+            row["heapResourceApiObjectId"] = heapRes;
+            row["agrees"] = ok;
+            row["state"] = ok ? "same resource" : "differs";
         }
+        var disagreements = new JsonObject();
+        foreach (var (k, v) in fieldDisagreements) disagreements[k] = v;
         return new JsonObject
         {
             ["heapApiObjectId"] = heapId,
+            ["heapKind"] = heapKind,
+            ["heapKindBasis"] = "kinds of the heap rows read (this page and the probed indices)",
+            ["heapRows"] = heapRows,
             ["comparedBindings"] = total,
             ["agreeing"] = agree,
+            ["notApplicable"] = notApplicable,
+            ["notProbed"] = notProbed,
+            ["samplers"] = new JsonObject
+            {
+                ["compared"] = samplersCompared,
+                ["agreeing"] = samplersAgreeing,
+                ["fieldDisagreements"] = disagreements,
+                ["sources"] = "pixApi = IPixSampler GetSamplerDesc (official PIX API, static document); descriptorHeapView = PIX's Descriptor Heaps view row (L2). Values are each source's own text / number.",
+            },
             ["rows"] = rows,
         };
+    }
+
+    private static readonly string[] SamplerEnumPrefixes = { "D3D12_FILTER_", "D3D12_TEXTURE_ADDRESS_MODE_", "D3D12_COMPARISON_FUNC_", "D3D12_SAMPLER_FLAG_" };
+
+    /// <summary>Field-by-field: enum names without the D3D12_ prefix, numbers at the heap view's printed precision (6 significant digits), FLT_MAX as float.MaxValue.</summary>
+    internal static (JsonArray Fields, bool? Agrees) CompareSampler(JsonObject? apiDesc, JsonObject heapRow)
+    {
+        var fields = new JsonArray();
+        if (apiDesc == null || apiDesc["error"] != null)
+            return (fields, null);
+        var heapFields = (heapRow["fields"] as JsonArray ?? new JsonArray()).Where(f => f!["level"]?.GetValue<uint>() == 0)
+            .GroupBy(f => f!["name"]!.GetValue<string>()).ToDictionary(g => g.Key, g => g.First()!["value"], StringComparer.Ordinal);
+        bool all = true;
+        foreach (var (name, apiValue) in apiDesc)
+        {
+            if (!heapFields.TryGetValue(name, out var heapValue))
+            {
+                fields.Add(new JsonObject { ["field"] = name, ["pixApi"] = apiValue?.DeepClone(), ["descriptorHeapView"] = null, ["agrees"] = null, ["state"] = "absent from the heap view" });
+                continue;
+            }
+            bool? same = SameSamplerValue(apiValue, heapValue);
+            if (same == false) all = false;
+            fields.Add(new JsonObject { ["field"] = name, ["pixApi"] = apiValue?.DeepClone(), ["descriptorHeapView"] = heapValue?.DeepClone(), ["agrees"] = same });
+        }
+        return (fields, all);
+    }
+
+    private static bool? SameSamplerValue(JsonNode? api, JsonNode? heap)
+    {
+        var a = Numbers(api);
+        var h = Numbers(heap);
+        if (a != null && h != null)
+            return a.Count == h.Count && a.Zip(h).All(p => p.First == p.Second || Math.Abs(p.First - p.Second) <= 1e-5 * Math.Max(Math.Abs(p.First), Math.Abs(p.Second)));
+        if (api is JsonValue av && av.TryGetValue(out string? at) && heap is JsonValue hv && hv.TryGetValue(out string? ht))
+        {
+            foreach (var p in SamplerEnumPrefixes) if (at.StartsWith(p, StringComparison.Ordinal)) at = at[p.Length..];
+            return string.Equals(at, ht, StringComparison.Ordinal);
+        }
+        return null;
+    }
+
+    /// <summary>A number, a list of numbers, or the heap view's text form ("0.00000f", "FLT_MAX", "(0.0f, 0.0f, 0.0f, 0.0f)"); null when not numeric.</summary>
+    private static List<double>? Numbers(JsonNode? v)
+    {
+        switch (v)
+        {
+            case JsonArray arr:
+            {
+                var l = new List<double>();
+                foreach (var x in arr) { var n = Numbers(x); if (n == null || n.Count != 1) return null; l.Add(n[0]); }
+                return l;
+            }
+            case JsonValue jv when jv.TryGetValue(out double d):
+                return new List<double> { d };
+            case JsonValue jv when jv.TryGetValue(out string? text):
+            {
+                var parts = text.Trim().TrimStart('(').TrimEnd(')').Split(',', StringSplitOptions.TrimEntries);
+                var l = new List<double>();
+                foreach (var part in parts)
+                {
+                    string t = part.EndsWith('f') && !part.EndsWith("inf", StringComparison.OrdinalIgnoreCase) ? part[..^1] : part;
+                    if (t == "FLT_MAX") l.Add(float.MaxValue);
+                    else if (t == "-FLT_MAX") l.Add(-float.MaxValue);
+                    else if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double x)) l.Add(x);
+                    else return null;
+                }
+                return l;
+            }
+            default:
+                return null;
+        }
     }
 }

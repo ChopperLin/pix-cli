@@ -68,6 +68,7 @@ internal static class Requests
             "gpu.screenshot" => DeviceSettings.Screenshot(doc, request),
             "gpu.power-states" => DeviceSettings.AnalysisPowerStates(doc, request),
             "gpu.shader-analysis" => ShaderAnalysis.Get(doc, Queues(doc), request),
+            "gpu.work-item-pipelines" => WorkItemPipelines.Get(doc, Queues(doc), request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;

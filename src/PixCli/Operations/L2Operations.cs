@@ -4,6 +4,62 @@ using PixCli.Contracts;
 namespace PixCli.Operations;
 
 /// <summary>Global ID → event resolution shared by L2 atoms (events come from the official PIX API event lists).</summary>
+/// <summary>
+/// U18: PIX warning cells linking to a CPU Timeline row (view EVENT_LIST_BY_QUEUE_ID, engine
+/// context of type cpu; PIX's "queueId" there is the row index in that context) resolved to the
+/// row of gpu.cpu-timeline's static answer: index, name, Global ID and parsed API call data.
+/// </summary>
+internal static class CpuTimelineLinks
+{
+    public static List<JsonObject> Targets(IEnumerable<JsonObject> warnings) =>
+        warnings.SelectMany(w => w["instances"]?.AsArray() ?? new JsonArray())
+            .SelectMany(i => i!["cells"]?.AsArray() ?? new JsonArray())
+            .Select(c => c!["target"] as JsonObject)
+            .Where(t => t != null && t["view"]?.GetValue<string>() == "EVENT_LIST_BY_QUEUE_ID" && t["engineContextId"] != null && t["queueId"] != null)
+            .Select(t => t!).ToList();
+
+    public static JsonObject Resolve(IEnumerable<JsonObject> warnings, JsonObject timeline)
+    {
+        var cpuContexts = timeline["eventContexts"]!.AsArray().Select(c => c!.AsObject())
+            .Where(c => c["type"]!.GetValue<string>() == "cpu")
+            .ToDictionary(c => c["engineContextId"]!.GetValue<long>(), c => c);
+        var rowsByContext = new Dictionary<long, List<JsonObject>>();
+        int resolved = 0, notCpu = 0, outOfRange = 0;
+        var targets = Targets(warnings);
+        foreach (var t in targets)
+        {
+            long ctx = t["engineContextId"]!.GetValue<long>(), row = t["queueId"]!.GetValue<long>();
+            if (!cpuContexts.TryGetValue(ctx, out var c)) { notCpu++; t["cpuTimelineEventResolution"] = "not a CPU context"; continue; }
+            if (!rowsByContext.TryGetValue(ctx, out var rows)) rowsByContext[ctx] = rows = GpuCpuTimelineOperation.Rows(c).ToList();
+            if (row < 0 || row >= rows.Count) { outOfRange++; t["cpuTimelineEventResolution"] = "not_found"; continue; }
+            var r = rows[(int)row];
+            var e = new JsonObject
+            {
+                ["context"] = r["context"]?.DeepClone(),
+                ["index"] = r["index"]?.DeepClone(),
+                ["name"] = r["name"]?.DeepClone(),
+                ["parent"] = r["parent"]?.DeepClone(),
+                ["globalId"] = r["globalId"]?.DeepClone(),
+                ["moment"] = r["pixColumns"]?["Moment"]?.DeepClone(),
+            };
+            if (r["pixColumns"]?["Api Call Data"] is JsonValue v && v.TryGetValue(out string? xml) && !string.IsNullOrEmpty(xml))
+                e["apiCall"] = GpuEventOperation.ParseApiCall(xml);
+            t["cpuTimelineEvent"] = e;
+            t["cpuTimelineEventResolution"] = "unique";
+            resolved++;
+        }
+        return new JsonObject
+        {
+            ["state"] = "resolved",
+            ["source"] = "gpu.cpu-timeline (pix-l2, static, cached per capture)",
+            ["links"] = targets.Count,
+            ["resolved"] = resolved,
+            ["notCpuContext"] = notCpu,
+            ["notFound"] = outOfRange,
+        };
+    }
+}
+
 internal static class GlobalIdEvents
 {
     public static void Attach(JsonObject target, long globalId, Dictionary<long, List<JsonObject>> index)
@@ -194,6 +250,7 @@ internal sealed class GpuWarningsOperation : IOperation
             GpuPixtool.Capture,
             new ParameterSpec("group", "string", true, "One of " + string.Join(", ", Groups) + "."),
             new ParameterSpec("max-instances", "int", false, "Instances listed per warning; counts are always exact.", "100"),
+            new ParameterSpec("resolve-cpu-links", "string", false, "Links to CPU Timeline rows (e.g. '#93240 (CPU Timeline)'): cached = resolve from this workspace's gpu.cpu-timeline cache only; true = run gpu.cpu-timeline's static L2 request when not cached; false = leave as text.", "cached"),
             Page.CursorParameter,
             Page.LimitParameter,
             new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
@@ -209,6 +266,9 @@ internal sealed class GpuWarningsOperation : IOperation
         int maxInstances = context.GetInt("max-instances", 100, 0, 100_000);
         var page = Page.From(context);
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
+        string resolveCpu = context.Args.Get("resolve-cpu-links") ?? "cached";
+        if (resolveCpu is not ("cached" or "true" or "false"))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--resolve-cpu-links must be cached, true or false, got '{resolveCpu}'.");
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var index = GpuL2.GlobalIdIndex(context, run);
@@ -224,10 +284,26 @@ internal sealed class GpuWarningsOperation : IOperation
                 foreach (var cell in inst!["cells"]!.AsArray())
                     if (cell!["target"]?["globalId"] is JsonValue g)
                         GlobalIdEvents.Attach(cell["target"]!.AsObject(), g.GetValue<long>(), index);
+        JsonObject cpuLinks;
+        if (resolveCpu == "false" || CpuTimelineLinks.Targets(warnings).Count == 0)
+            cpuLinks = new JsonObject { ["state"] = resolveCpu == "false" ? "not requested" : "no CPU Timeline links", ["links"] = CpuTimelineLinks.Targets(warnings).Count };
+        else
+        {
+            var timeline = resolveCpu == "true" ? GpuCpuTimelineOperation.Load(context, run) : GpuCpuTimelineOperation.TryLoadCached(context, run);
+            cpuLinks = timeline == null
+                ? new JsonObject
+                {
+                    ["state"] = "not resolved (no gpu.cpu-timeline cache for this capture in the workspace)",
+                    ["links"] = CpuTimelineLinks.Targets(warnings).Count,
+                    ["recovery"] = "Pass --resolve-cpu-links true (one static L2 run, then cached) or run gpu.cpu-timeline once.",
+                }
+                : CpuTimelineLinks.Resolve(warnings, timeline);
+        }
         return new JsonObject
         {
             ["group"] = group,
             ["warningTotal"] = data["warningCount"]!.DeepClone(),
+            ["cpuTimelineLinks"] = cpuLinks,
             ["warnings"] = page.Apply(warnings, w => w.DeepClone(), "items"),
             ["session"] = data["session"]?.DeepClone(),
             ["note"] = "PIX's own warning text and instance tables, verbatim; cells keep PIX's display text, link cells add the typed target. An empty group means PIX reported no warnings of that group, not that the group was skipped.",
