@@ -23,6 +23,7 @@ public static class OperationCatalog
         new GpuReplayCheckOperation(),
         new GpuTimingOperation(),
         new GpuResourceOperation(),
+        new GpuResourceBatchOperation(),
         new GpuResourceHistoryOperation(),
         new GpuCountersOperation(),
         new GpuPixelHistoryOperation(),

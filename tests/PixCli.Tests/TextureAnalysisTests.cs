@@ -158,6 +158,24 @@ public class TextureStatsTests
     }
 
     [Fact]
+    public void ExcludeAtLeastDropsSentinelTexelsAndPixelValuesAreRaw()
+    {
+        // 4 texels RG: (0.5, 0), (65024, 65024) sentinel, (2, 1), (NaN, 0): >= 65024 dropped, NaN kept (never compares).
+        var img = Floats(4, 1, 2, 0.5, 0, 65024, 65024, 2, 1, double.NaN, 0);
+        var o = Opt() with { ExcludeAtLeast = 65024 };
+        var r = TextureStats.Compute(img, TexelRegion.Whole(img), new[] { 0, 1 }, Array.Empty<TextureSeries>(), o);
+        Assert.Equal(3, r["texels"]!.GetValue<long>());
+        Assert.Equal(1, r["texelCounts"]!["excludedAtLeast"]!.GetValue<long>());
+        Assert.Contains(">= 65024", r["texelFilter"]!.GetValue<string>());
+        Assert.Equal(2.0, r["series"]![0]!["max"]!.GetValue<double>());
+        Assert.Null(TextureStats.Compute(img, TexelRegion.Whole(img), new[] { 0 }, Array.Empty<TextureSeries>(), Opt())["texelCounts"]!["excludedAtLeast"]);
+        var px = GpuResourceBatchOperation.PixelValues(img, new List<(int X, int Y)> { (1, 0), (3, 0), (9, 0) });
+        Assert.Equal(65024.0, px[0]!["values"]!["r"]!.GetValue<double>());
+        Assert.Equal("NaN", px[1]!["values"]!["r"]!.GetValue<string>());
+        Assert.Equal("pixel.out_of_range", px[2]!["error"]!.GetValue<string>());
+    }
+
+    [Fact]
     public void TopTiesAreRowMajorAndRegionsClip()
     {
         var img = Floats(2, 2, 1, 5, 5, 5, 1);

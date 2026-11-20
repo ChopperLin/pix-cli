@@ -169,6 +169,8 @@ internal sealed class GpuResourceOperation : IOperation
             new JsonObject { ["candidates"] = new JsonArray(matches.Take(20).Select(m => (JsonNode)JsonValue.Create(m!["apiObjectId"]!.GetValue<ulong>())!).ToArray()) });
     }
 
+    internal static bool ParseBool(OperationContext context, string name) => Bool(context, name);
+
     internal static List<(int X, int Y)> ParsePixels(string? spec)
     {
         var list = new List<(int, int)>();
@@ -181,6 +183,175 @@ internal sealed class GpuResourceOperation : IOperation
             list.Add((x, y));
         }
         if (list.Count > MaxPixels) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"At most {MaxPixels} pixels per call.");
+        return list;
+    }
+}
+
+/// <summary>
+/// G3.3 / G3.4 in bulk: several (Global ID, resource, subresource, before/after) reads in one PIX API
+/// analysis session, so N reads cost one StartAnalysis instead of N. Each texture read gets the same
+/// .bin + .texture.json sidecar as gpu.resource (the texture atoms reduce it with --artifact), and
+/// optional texel values (--pixel, with --interpret-as for TYPELESS resources).
+/// </summary>
+internal sealed class GpuResourceBatchOperation : IOperation
+{
+    private const int MaxReads = 32;
+
+    public OperationSpec Spec { get; } = new(
+        "gpu.resource-batch",
+        "Read several texture subresources / buffers at several GPU work items in ONE replay session (one StartAnalysis): per read raw bytes + footprint + .texture.json sidecar (as gpu.resource), optional texel values at --pixel (TYPELESS via --interpret-as). A read PIX refuses is reported on its item; a device removal stops the batch. Replays.",
+        "atom", "launchesProcesses", GpuApi.Source,
+        new[]
+        {
+            GpuPixtool.Capture,
+            new ParameterSpec("reads", "string", true, $"Reads separated by ';', each globalId,apiObjectId[,subresource[,before|after[,viewFormat]]] (default subresource 0, after; viewFormat overrides --interpret-as for that read's --pixel decode and is recorded), e.g. '2832,60532;2779,63634,0,after,R32_FLOAT'. Max {MaxReads}."),
+            new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] decoded in every texture read (max 64)."),
+            TextureInputs.InterpretAs,
+            TextureInputs.Domain,
+            GpuApi.QueueId,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
+            GpuReplayCheckOperation.AdapterId,
+            GpuPixtool.Timeout,
+        },
+        new[] { "G3.3", "G3.4", "G3.6" });
+
+    internal readonly record struct Read(long GlobalId, ulong ApiObjectId, uint Subresource, bool Before, string? InterpretAs = null);
+
+    internal static List<Read> ParseReads(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--reads is required.");
+        var list = new List<Read>();
+        foreach (var part in spec.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var f = part.Split(',', StringSplitOptions.TrimEntries);
+            bool ok = f.Length is >= 2 and <= 5
+                && long.TryParse(f[0], out long gid) && gid >= 0
+                && ulong.TryParse(f[1], out ulong obj)
+                && (f.Length < 3 || uint.TryParse(f[2], out _))
+                && (f.Length < 4 || f[3] is "before" or "after")
+                && (f.Length < 5 || (f[4].Length > 0 && f[4].All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_')));
+            if (!ok)
+                throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--reads entries are globalId,apiObjectId[,subresource[,before|after[,viewFormat]]]; got '{part}'.");
+            list.Add(new Read(long.Parse(f[0]), ulong.Parse(f[1]), f.Length >= 3 ? uint.Parse(f[2]) : 0, f.Length >= 4 && f[3] == "before", f.Length == 5 ? f[4] : null));
+        }
+        if (list.Count == 0) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--reads is empty.");
+        if (list.Count > MaxReads) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"At most {MaxReads} reads per call, got {list.Count}.");
+        if (list.Select(r => (r.GlobalId, r.ApiObjectId, r.Subresource, r.Before)).Distinct().Count() != list.Count)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--reads lists the same read twice.");
+        return list;
+    }
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuApi.Label(context);
+        var reads = ParseReads(context.Args.Get("reads"));
+        var pixels = GpuResourceOperation.ParsePixels(context.Args.Get("pixel"));
+        string? interpretAs = context.Args.Get("interpret-as");
+        bool normalize = TextureInputs.Normalize(context);
+
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var (queue, events) = GpuApi.LoadEvents(context, run, GpuApi.ParseQueueId(context));
+        var planned = new List<(Read Read, GpuEvent Event, string Label, string Bin)>();
+        var arr = new JsonArray();
+        foreach (var r in reads)
+        {
+            GpuEvent ev = events.FirstOrDefault(e => e.GlobalId == r.GlobalId)
+                ?? throw new PixCliException(ErrorCodes.EventNotFound, $"No event with Global ID {r.GlobalId} on queue {queue["id"]}.");
+            string label = $"gid{ev.GlobalId}-res{r.ApiObjectId}-sub{r.Subresource}-{(r.Before ? "before" : "after")}";
+            string bin = run.Artifact(label + ".bin");
+            planned.Add((r, ev, label, bin));
+            arr.Add(new JsonObject
+            {
+                ["index"] = ev.Index, ["expectName"] = ev.Name, ["apiObjectId"] = r.ApiObjectId,
+                ["subresource"] = r.Subresource, ["beforeEvent"] = r.Before, ["outPath"] = Path.GetFullPath(bin),
+            });
+        }
+        var request = GpuReplayCheckOperation.AnalysisRequest(context, "gpu.resource-bytes-batch");
+        request["queueId"] = queue["id"]!.GetValue<uint>();
+        request["reads"] = arr;
+        var data = GpuApi.Request(context, run, "resource-bytes-batch", request);
+        var hostItems = data["items"]!.AsArray();
+        if (hostItems.Count != planned.Count)
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, $"The host answered {hostItems.Count} reads for {planned.Count} requested.");
+
+        var items = new JsonArray();
+        int failed = 0;
+        for (int i = 0; i < planned.Count; i++)
+        {
+            var (r, ev, label, bin) = planned[i];
+            var h = hostItems[i]!.AsObject();
+            var item = new JsonObject
+            {
+                ["read"] = i,
+                ["event"] = ev.ToJson(includePath: true),
+                ["resource"] = h["resource"]?.DeepClone(),
+                ["beforeEvent"] = r.Before,
+                ["readMs"] = h["readMs"]?.DeepClone(),
+            };
+            if (h["error"] is JsonObject err)
+            {
+                failed++;
+                item["error"] = err.DeepClone();
+                items.Add(item);
+                continue;
+            }
+            item["kind"] = h["kind"]?.DeepClone();
+            var artifact = h["artifact"]!.DeepClone().AsObject();
+            byte[] bytes = File.ReadAllBytes(bin);
+            if (bytes.LongLength != artifact["bytes"]!.GetValue<long>())
+                throw new PixCliException(ErrorCodes.ArtifactInvalid, $"Read {i}: bytes file size differs from the host's report.");
+            item["artifact"] = artifact;
+            if (h["kind"]?.GetValue<string>() == "texture")
+            {
+                var fp = h["footprint"]!.AsObject();
+                item["subresource"] = h["subresource"]?.DeepClone();
+                item["textureFormat"] = h["textureFormat"]?.DeepClone();
+                item["footprint"] = fp.DeepClone();
+                TextureInputs.WriteSidecar(bin, run, context, queue, ev, h);
+                item["textureArtifact"] = Path.ChangeExtension(bin, null) + ".texture.json";
+                if (pixels.Count > 0)
+                    item["pixels"] = DecodePixels(bytes, fp, r.InterpretAs ?? interpretAs, normalize, pixels);
+            }
+            items.Add(item);
+        }
+        return new JsonObject
+        {
+            ["queue"] = queue.DeepClone(),
+            ["summary"] = new JsonObject { ["reads"] = planned.Count, ["succeeded"] = planned.Count - failed, ["failed"] = failed, ["analysisSessions"] = 1 },
+            ["items"] = items,
+            ["analysis"] = data["analysis"]?.DeepClone(),
+        };
+    }
+
+    /// <summary>Texel values through the texture decoder (so --interpret-as covers TYPELESS); decode failures stay on the item.</summary>
+    private static JsonNode DecodePixels(byte[] bytes, JsonObject fp, string? interpretAs, bool normalize, List<(int X, int Y)> pixels)
+    {
+        var input = new TextureInput(new JsonObject(), bytes, fp["format"]!.GetValue<string>(), fp["width"]!.GetValue<int>(), fp["height"]!.GetValue<int>(), fp["rowPitch"]!.GetValue<int>());
+        TextureImage img;
+        JsonObject decode;
+        try { (img, decode) = input.Decode(interpretAs, normalize); }
+        catch (PixCliException ex)
+        {
+            return new JsonObject { ["error"] = ex.Code, ["message"] = ex.Message };
+        }
+        return new JsonObject { ["decode"] = decode, ["texels"] = PixelValues(img, pixels) };
+    }
+
+    /// <summary>Decoded channel values at texels; NaN / Inf as strings, out-of-range coordinates as an item error.</summary>
+    internal static JsonArray PixelValues(TextureImage img, List<(int X, int Y)> pixels)
+    {
+        var list = new JsonArray();
+        foreach (var (x, y) in pixels)
+        {
+            if (x >= img.Width || y >= img.Height) { list.Add(new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "pixel.out_of_range" }); continue; }
+            var values = new JsonObject();
+            for (int c = 0; c < img.ChannelCount; c++)
+            {
+                double v = img[x, y, c];
+                values[img.Channels[c].Name] = double.IsFinite(v) ? JsonValue.Create(v) : JsonValue.Create(double.IsNaN(v) ? "NaN" : v > 0 ? "+Inf" : "-Inf");
+            }
+            list.Add(new JsonObject { ["x"] = x, ["y"] = y, ["values"] = values });
+        }
         return list;
     }
 }

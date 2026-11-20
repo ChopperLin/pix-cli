@@ -156,6 +156,9 @@ public class ShaderExecutionFixtureTests
         // fixture-fault.hlsl: thread 7 stores sqrt(zero - 1) (NaN, line 52), thread 9 stores 1 / zero (+Inf, line 56).
         Assert.Equal(new[] { "7|52|nan", "9|56|+inf" }, hits.Select(h =>
             $"{h!["invocation"]!["threadId"]![0]}|{h["instruction"]!["sourceLine"]}|{h["changed"]!.AsArray().Single()!["bits"]!["floatClass"]}").ToArray());
+        // Real float results, not comparison masks (batch U: DXBC all-ones masks are flagged apart).
+        Assert.All(hits, h => Assert.Equal("float_nan_or_inf", h!["hitKind"]!.GetValue<string>()));
+        Assert.Equal(0, d["counts"]!["nanOrInfAllOnesMask"]!.GetValue<int>());
     }
 
     [Fact]

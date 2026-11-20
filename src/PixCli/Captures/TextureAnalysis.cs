@@ -82,32 +82,38 @@ public static class TextureStats
         int Top,
         TextureSeries? TopBy,
         bool NonZeroTexelsOnly,
-        int MaxNonFinite);
+        int MaxNonFinite,
+        double? ExcludeAtLeast = null);
 
     public static JsonObject Compute(TextureImage img, TexelRegion r, int[] channels, IReadOnlyList<TextureSeries> derived, Options o)
     {
         int n = img.ChannelCount;
         var series = channels.Select(c => TextureSeries.Channel(img, c)).Concat(derived).ToList();
         // Texel filter: "nonzero" keeps texels where at least one selected channel is not exactly zero (NaN counts as non-zero).
-        long texels = 0, allZero = 0, anyNan = 0, anyInf = 0;
-        var included = o.NonZeroTexelsOnly ? new bool[r.Count] : null;
+        // Value filter (--exclude-at-least t): drops texels where any selected channel is >= t (sentinels such as a
+        // miss distance or a half-float clear of 65024); NaN never compares, so NaN texels stay.
+        long texels = 0, allZero = 0, anyNan = 0, anyInf = 0, excluded = 0;
+        var included = o.NonZeroTexelsOnly || o.ExcludeAtLeast != null ? new bool[r.Count] : null;
         for (int y = r.Y; y < r.Y + r.H; y++)
             for (int x = r.X; x < r.X + r.W; x++)
             {
                 long b = ((long)y * img.Width + x) * n;
-                bool zero = true, nan = false, inf = false;
+                bool zero = true, nan = false, inf = false, atLeast = false;
                 foreach (int c in channels)
                 {
                     double v = img.Values[b + c];
                     if (v != 0) zero = false;
                     if (double.IsNaN(v)) nan = true;
                     else if (double.IsInfinity(v)) inf = true;
+                    if (o.ExcludeAtLeast is double t && v >= t) atLeast = true;
                 }
                 if (zero) allZero++;
                 if (nan) anyNan++;
                 if (inf) anyInf++;
-                if (included != null) included[(long)(y - r.Y) * r.W + (x - r.X)] = !zero;
-                if (included == null || !zero) texels++;
+                if (atLeast) excluded++;
+                bool keep = (!o.NonZeroTexelsOnly || !zero) && !atLeast;
+                if (included != null) included[(long)(y - r.Y) * r.W + (x - r.X)] = keep;
+                if (keep) texels++;
             }
 
         var seriesJson = new JsonArray();
@@ -117,7 +123,8 @@ public static class TextureStats
         {
             ["region"] = r.ToJson(),
             ["texelsInRegion"] = r.Count,
-            ["texelFilter"] = o.NonZeroTexelsOnly ? "nonzero (at least one selected channel != 0)" : "all",
+            ["texelFilter"] = (o.NonZeroTexelsOnly ? "nonzero (at least one selected channel != 0)" : "all")
+                + (o.ExcludeAtLeast is double ex ? $"; excluding texels with any selected channel >= {ex.ToString(System.Globalization.CultureInfo.InvariantCulture)}" : ""),
             ["texels"] = texels,
             ["selectedChannels"] = new JsonArray(channels.Select(c => (JsonNode)JsonValue.Create(img.Channels[c].Name)!).ToArray()),
             ["texelCounts"] = new JsonObject
@@ -126,6 +133,7 @@ public static class TextureStats
                 ["allSelectedChannelsZeroFraction"] = r.Count == 0 ? null : (double)allZero / r.Count,
                 ["anyNaN"] = anyNan,
                 ["anyInf"] = anyInf,
+                ["excludedAtLeast"] = o.ExcludeAtLeast == null ? null : excluded,
                 ["note"] = "Counted over the whole region, before the texel filter.",
             },
             ["series"] = seriesJson,

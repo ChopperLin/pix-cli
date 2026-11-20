@@ -300,11 +300,13 @@ internal sealed class GpuTextureStatsOperation : IOperation
             new ParameterSpec("top", "int", false, "Top-N texels by --top-by (0..100).", "10"),
             new ParameterSpec("top-by", "string", false, "Series that ranks --top (a channel or a --derive name). Default: the first derived series, else the first channel."),
             new ParameterSpec("max-non-finite", "int", false, "NaN/Inf texels listed with coordinates (row-major; totals are exact).", "20"),
+            new ParameterSpec("exclude-at-least", "string", false, "Drop texels where any selected channel is >= this value (sentinels such as a miss distance 10000 or a half-float 65024 fill); the excluded count is reported."),
+            new ParameterSpec("pixel", "list", false, "Also return the decoded values of these texels x,y[;x,y...] (max 64), independent of regions and filters."),
             GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         }).ToArray(),
-        new[] { "G3.11" });
+        new[] { "G3.11", "G3.6" });
 
     public JsonNode Execute(OperationContext context)
     {
@@ -337,9 +339,10 @@ internal sealed class GpuTextureStatsOperation : IOperation
         }
         else if (derived.Count > 0) topBy = derived[0];
         var options = new TextureStats.Options(pct, TextureInputs.Doubles(context, "above", null), TextureInputs.Doubles(context, "below", null),
-            top, topBy, texelsMode == "nonzero", maxNonFinite);
+            top, topBy, texelsMode == "nonzero", maxNonFinite, TextureInputs.Double(context, "exclude-at-least"));
+        var pixels = GpuResourceOperation.ParsePixels(context.Args.Get("pixel"));
 
-        return new JsonObject
+        var result = new JsonObject
         {
             ["source"] = input.Source,
             ["decode"] = decode,
@@ -348,6 +351,8 @@ internal sealed class GpuTextureStatsOperation : IOperation
                 + "percentile = nearest rank ceil(p/100*N); zero: v == 0; denormal: finite non-zero |v| below the source format's smallest normal (float channels only, else null); "
                 + "above: v > t (+Inf counts), below: v < t (-Inf counts); derived series are NaN if any input is NaN; top-N: largest finite first, ties by y then x.",
         };
+        if (pixels.Count > 0) result["pixels"] = GpuResourceBatchOperation.PixelValues(img, pixels);
+        return result;
     }
 }
 

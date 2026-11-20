@@ -121,7 +121,7 @@ internal static class ShaderDebug
         using var session = Session.Open(capture, timeout, ignore, lockMs);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var items = new JsonArray();
-        int hits = 0, clean = 0, failed = 0, absent = 0;
+        int hits = 0, clean = 0, failed = 0, absent = 0, masks = 0;
         foreach (var inv in invocations)
         {
             var o = new JsonObject { ["invocation"] = InvJson(stageName, inv) };
@@ -157,7 +157,19 @@ internal static class ShaderDebug
                 var instr = Position(session);
                 var before = Leaves(Variables(session, preferHlsl: false));
                 o["instruction"] = instr.ToJson();
-                o["changed"] = Changed(before, after);
+                var changed = Changed(before, after);
+                o["changed"] = changed;
+                // DXBC registers are typeless: a comparison (ge / ine / ...) writes the all-ones mask 0xFFFFFFFF,
+                // which PIX's Run to NaN/Inf flags as a NaN (DLSSRR-ON Dispatch 2823: 16 of 16 threads stopped at
+                // `ge r4.xy` or `ine r0.w`). Flag such stops instead of presenting them as float NaNs.
+                var flagged = changed.OfType<JsonObject>().Where(c => c["pixNanOrInf"]?.GetValue<bool>() == true).ToList();
+                if (flagged.Count > 0 && flagged.All(c => string.Equals(c["value"]?.GetValue<string>(), "0xffffffff", StringComparison.OrdinalIgnoreCase)))
+                {
+                    o["hitKind"] = "all_ones_mask";
+                    o["hitNote"] = "Every value PIX flagged is 0xFFFFFFFF, the result of a comparison on typeless (DXBC) registers; most likely not a float NaN. PIX stops at the first flagged result, so later real NaN/Inf in this invocation are not examined.";
+                    masks++;
+                }
+                else if (flagged.Count > 0) o["hitKind"] = "float_nan_or_inf";
             }
             else
             {
@@ -171,7 +183,7 @@ internal static class ShaderDebug
         {
             ["globalId"] = gid,
             ["stage"] = stageName,
-            ["counts"] = new JsonObject { ["invocations"] = invocations.Count, ["nanOrInf"] = hits, ["none"] = clean, ["noInvocation"] = absent, ["traceFailed"] = failed },
+            ["counts"] = new JsonObject { ["invocations"] = invocations.Count, ["nanOrInf"] = hits, ["nanOrInfAllOnesMask"] = masks, ["none"] = clean, ["noInvocation"] = absent, ["traceFailed"] = failed },
             ["items"] = items,
             ["timings"] = new JsonObject { ["invocationsMs"] = sw.ElapsedMilliseconds },
             ["session"] = session.Steps.DeepClone(),

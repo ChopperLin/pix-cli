@@ -253,6 +253,50 @@ public class ApiFixtureOracleTests
         Assert.Equal(Enumerable.Range(0, 64).Select(i => (uint)(i * 2)), values);
     }
 
+    [Fact]
+    public void ResourceBatchReadsEqualSingleReadsInOneSession()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        // FixtureOffscreenRT 6 after clear GID 4 and after draw GID 6, FixtureCheckerTex 14 at GID 6, FixtureComputeOut 9 after dispatch GID 2.
+        var d = Run("gpu.resource-batch", "--capture", capture, "--workspace", ws, "--analysis-flags", "ignore-incompatibilities",
+                    "--reads", "4,6;6,6;6,14;2,9", "--pixel", "0,0;5,5;8,0");
+        Assert.Equal(1, d["summary"]!["analysisSessions"]!.GetValue<int>());
+        Assert.Equal(4, d["summary"]!["succeeded"]!.GetValue<int>());
+        var items = d["items"]!.AsArray();
+        static double[] V(JsonNode item, int p) => item["pixels"]!["texels"]![p]!["values"]!.AsObject().Select(kv => kv.Value!.GetValue<double>()).ToArray();
+        // RGBA8_UNORM normalized: clear colour (25, 51, 76, 255) / 255.
+        double[] clear = { 25 / 255.0, 51 / 255.0, 76 / 255.0, 1 };
+        Assert.Equal(clear, V(items[0]!, 0), new ToleranceComparer(1e-9));
+        Assert.Equal(clear, V(items[1]!, 1), new ToleranceComparer(1e-9)); // (5,5) outside the triangle after the draw
+        Assert.Equal(new double[] { 1, 1, 1, 1 }, V(items[2]!, 0), new ToleranceComparer(1e-9)); // checker white at (0,0)
+        Assert.Equal(new double[] { 0, 0, 1, 1 }, V(items[2]!, 2), new ToleranceComparer(1e-9)); // blue at (8,0)
+        Assert.Equal("buffer", items[3]!["kind"]!.GetValue<string>());
+        var bytes = File.ReadAllBytes(items[3]!["artifact"]!["path"]!.GetValue<string>());
+        Assert.Equal(Enumerable.Range(0, 64).Select(i => (uint)(i * 2)), Enumerable.Range(0, bytes.Length / 4).Select(i => BitConverter.ToUInt32(bytes, i * 4)));
+        // Every texture read leaves a sidecar the texture atoms accept.
+        var stats = Run("gpu.texture-stats", "--artifact", items[1]!["artifact"]!["path"]!.GetValue<string>(), "--workspace", ws);
+        Assert.NotNull(stats);
+    }
+
+    [Fact]
+    public void ResourceBatchReadSpecIsStrict()
+    {
+        var reads = GpuResourceBatchOperation.ParseReads("2832,60532; 2823,60531,0,before");
+        Assert.Equal(new GpuResourceBatchOperation.Read(2832, 60532, 0, false), reads[0]);
+        Assert.Equal(new GpuResourceBatchOperation.Read(2823, 60531, 0, true), reads[1]);
+        Assert.Equal("R32_FLOAT", GpuResourceBatchOperation.ParseReads("2779,63634,0,after,R32_FLOAT")[0].InterpretAs);
+        foreach (var bad in new[] { "", "2832", "2832,x", "2832,1,0,later", "1,2;1,2", "1,2;1,2,0,after", "1,2,0,after,R32 FLOAT", string.Join(";", Enumerable.Range(0, 33).Select(i => $"{i},1")) })
+            Assert.Throws<PixCliException>(() => GpuResourceBatchOperation.ParseReads(bad));
+    }
+
+    private sealed class ToleranceComparer(double tolerance) : IEqualityComparer<double>
+    {
+        public bool Equals(double x, double y) => Math.Abs(x - y) <= tolerance;
+        public int GetHashCode(double v) => 0;
+    }
+
     private sealed class IntArrayComparer : IEqualityComparer<int[]>
     {
         public bool Equals(int[]? x, int[]? y) => x != null && y != null && x.SequenceEqual(y);
