@@ -76,18 +76,19 @@ internal static class GpuPixtool
         }
     }
 
-    public static Run Prepare(OperationContext context, string operation)
+    /// <param name="capturePath">Default: --capture. A second capture (texture compare side B) passes its own path and provenance key.</param>
+    public static Run Prepare(OperationContext context, string operation, string? capturePath = null, string provenanceKey = "capture")
     {
-        string capturePath = context.Args.Get("capture")
+        capturePath ??= context.Args.Get("capture")
             ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture is required.",
                 PixCliException.RecoveryAction("describe_operation", $"Run `pix-cli describe {operation}`."));
         var install = context.AdmittedInstall;
         var capture = CaptureFile.Identify(capturePath, context.Workspace.Root);
         capture.RequireKind(CaptureKind.GpuCapture, operation);
-        context.Provenance["capture"] = capture.ToKey();
+        context.Provenance[provenanceKey] = capture.ToKey();
 
         string runDir = context.Workspace.CreateRunDirectory(operation);
-        context.Provenance["runDirectory"] = runDir;
+        context.Provenance[provenanceKey == "capture" ? "runDirectory" : "runDirectory" + provenanceKey["capture".Length..]] = runDir;
         return new Run
         {
             Capture = capture,
