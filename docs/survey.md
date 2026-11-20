@@ -514,3 +514,15 @@ The game capture was not used for these rows.
   `PIX_CLI_FIXTURES` lets worktrees use the main fixtures by absolute path; agents must not link
   `.local`, and junctions are removed before any worktree removal.
 
+## Acquisition X1/X2/X4 (2026-11-19)
+
+- pixtool has no process list; the PIX API connection document does (`OpenConnectionDocument`
+  with a local `PIX_CONNECTION_DESC`, an `IPixConnectionNotifications` sink, `Connect`,
+  `GetRunningProcesses` → `IPixProcessInfo` incl. `GetUnsupportedReason`). The same document also
+  offers `LaunchProcess`, `AttachToProcess`, `TakeGpuCapture`, `Start/StopTimingCapture`,
+  `GetMetrics` and device counter collection (System Monitor, O1).
+- pixtool's per-command options are not in `--help`; its binary lists `launch --command-line=
+  --working-directory= --setenv= --timing`, `take-capture --frames= --open`. Launch + 1-frame
+  capture of the fixture: ~3 s; two captures + `save-all-captures`: PIX names them
+  `yyyy_MM_dd__HH_mm_s.wpix`, `….1.wpix`.
+

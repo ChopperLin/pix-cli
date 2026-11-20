@@ -31,6 +31,8 @@ public static class OperationCatalog
         new GpuWarningsOperation(),
         new GpuMeshOperation(),
         new GpuShaderOutputOperation(),
+        new AcquireProcessesOperation(),
+        new AcquireGpuCaptureOperation(),
         new GpuShaderOperation(),
         new GpuResourcesOperation(),
         new GpuObjectsOperation(),

@@ -48,7 +48,7 @@ Each row has exactly one status:
 
 | Layer | Families | Target | Verified |
 |---|---:|---:|---:|
-| X — acquisition | 4 | 4 | 0 |
+| X — acquisition | 4 | 4 | 3 |
 | G0 — GPU capture, official slice | 8 | 8 | 8 |
 | G1 — event structure | 5 | 5 | 4 |
 | G2 — state at event | 8 | 8 | 7 |
@@ -60,7 +60,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **33** |
+| **Total** | **67** | **63** | **36** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -71,10 +71,10 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact / action | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| X1 | Connect / process list | Running D3D processes, attachability | P / API | `attach`; `IPixConnectionDocument::GetRunningProcesses` → `IPixProcessInfo` | P0 | probe-lead |
-| X2 | Launch / GPU Capture | Launch or attach, take N-frame GPU capture | P / API | `launch`, `take-capture --frames`, `save-capture`; `LaunchProcess`, `AttachToProcess`, `TakeGpuCapture` | X1 | probe-lead |
+| X1 | Connect / process list | Running D3D processes, attachability | API | `IPixConnectionDocument::GetRunningProcesses` → `IPixProcessInfo` (pixtool has no process list) | P0 | verified (`acquire.processes`: the running fixture app is listed at its pid, x64, unsupported reason NONE; 206 processes on this machine; no capture, no analysis) |
+| X2 | Launch / GPU Capture | Launch or attach, take N-frame GPU capture | P | `launch <exe> [--command-line --working-directory --setenv]` / `attach <pid>`, `take-capture --frames=N`, `save-capture` | X1 | verified (`acquire.gpu-capture --out`: fixture app launched, 1-frame capture of 329,090 bytes with the oracle's 34 events and Global IDs 1–11; staged in the run directory, moved to --out, never overwrites) |
 | X3 | Timing Capture | Take timing capture with options | P / API | `take-new-timing-capture`; `StartTimingCapture`, `StopTimingCapture` | X1 | probe-lead |
-| X4 | Captures panel | Save all recent captures | P | `save-all-captures` | X2 | probe-lead |
+| X4 | Captures panel | Save all recent captures | P | `take-capture` × N then `save-all-captures <dir>` in one pixtool session | X2 | verified (`acquire.gpu-capture --captures 2 --out-dir`: two fixture captures, PIX's own file names) |
 
 ## G0 — GPU capture, official slice
 
