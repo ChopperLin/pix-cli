@@ -26,6 +26,13 @@ internal static class ShaderDebug
         ["vs"] = PixPipelineStageType.PIX_PIPELINE_STAGE_VS,
         ["ps"] = PixPipelineStageType.PIX_PIPELINE_STAGE_PS,
         ["cs"] = PixPipelineStageType.PIX_PIPELINE_STAGE_CS,
+        ["gs"] = PixPipelineStageType.PIX_PIPELINE_STAGE_GS,
+        ["hs"] = PixPipelineStageType.PIX_PIPELINE_STAGE_HS,
+        ["ds"] = PixPipelineStageType.PIX_PIPELINE_STAGE_DS,
+        ["ms"] = PixPipelineStageType.PIX_PIPELINE_STAGE_MS,
+        ["as"] = PixPipelineStageType.PIX_PIPELINE_STAGE_AS,
+        ["raygen"] = PixPipelineStageType.PIX_PIPELINE_STAGE_RAYGEN_SHADER_RECORD,
+        ["node"] = PixPipelineStageType.PIX_PIPELINE_STAGE_DISPATCHGRAPH_NODE_SHADER,
     };
 
     private const int StepIn = 0, StepBackIn = 3; // Microsoft.PIX.StepType
@@ -435,7 +442,7 @@ internal static class ShaderDebug
 
         public JsonObject Describe(string? artifactDir)
         {
-            var o = new JsonObject();
+            var o = new JsonObject { ["ilType"] = IlType(shader) };
             foreach (var (name, ext, bytes) in new[] { ("trace", "pixst", trace), ("shader", "dxbc", shader), ("debugInfo", "pdb", debugInfo) })
             {
                 var e = new JsonObject { ["bytes"] = bytes.Length, ["sha256"] = bytes.Length == 0 ? null : Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() };
@@ -451,6 +458,24 @@ internal static class ShaderDebug
         }
     }
 
+    /// <summary>
+    /// IL of the traced shader, from the parts of the container PIX returns (same container layout
+    /// for both: "DXBC" magic, part count at byte 28, part offsets from byte 32, each part starting
+    /// with its fourCC): a DXIL part means DXIL (SM 6.x), SHEX/SHDR mean DXBC (SM 5.x and older).
+    /// </summary>
+    internal static string IlType(byte[] container)
+    {
+        if (container.Length < 32 || container[0] != 'D' || container[1] != 'X' || container[2] != 'B' || container[3] != 'C') return "unknown";
+        uint parts = BitConverter.ToUInt32(container, 28);
+        var fourCcs = new List<string>();
+        for (uint i = 0; i < parts && 32 + 4 * i + 4 <= container.Length; i++)
+        {
+            uint off = BitConverter.ToUInt32(container, (int)(32 + 4 * i));
+            if (off + 4 <= container.Length) fourCcs.Add(System.Text.Encoding.ASCII.GetString(container, (int)off, 4));
+        }
+        return fourCcs.Contains("DXIL") ? "dxil" : fourCcs.Contains("SHEX") || fourCcs.Contains("SHDR") ? "dxbc" : "unknown";
+    }
+
     /// <summary>E_PIX_SHADER_DEBUG_NO_INVOCATION_RECORDS: the coordinates name no invocation of this work item
     /// (pixel not covered, thread or vertex out of range).</summary>
     private static bool NoInvocation(JsonObject? error) => error?["hresult"]?.GetValue<string>() == "0x8ABC0048";
@@ -458,8 +483,8 @@ internal static class ShaderDebug
     private static (uint Gid, PixPipelineStageType Stage, string Name) Target(JsonObject request)
     {
         uint gid = request["globalId"]?.GetValue<uint>() ?? throw new HostException("host.usage", "request.globalId is required.");
-        string stageName = (request["stage"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.stage is required (vs, ps, cs).")).ToLowerInvariant();
-        if (!Stages.TryGetValue(stageName, out var stage)) throw new HostException("host.usage", $"Unknown stage '{stageName}'; use vs, ps or cs.");
+        string stageName = (request["stage"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.stage is required (" + string.Join(", ", Stages.Keys) + ").")).ToLowerInvariant();
+        if (!Stages.TryGetValue(stageName, out var stage)) throw new HostException("host.usage", $"Unknown stage '{stageName}'; use one of " + string.Join(", ", Stages.Keys) + ".");
         return (gid, stage, stageName);
     }
 
@@ -471,12 +496,18 @@ internal static class ShaderDebug
     {
         "vs" => new JsonObject { ["vertexId"] = i.A, ["instanceId"] = i.B },
         "ps" => new JsonObject { ["x"] = i.A, ["y"] = i.B, ["primitiveId"] = i.C },
+        "gs" => new JsonObject { ["primitiveId"] = i.A, ["gsInstanceId"] = i.B },
+        "hs" => new JsonObject { ["primitiveId"] = i.A, ["controlPointId"] = i.B },
+        "ds" => new JsonObject { ["primitiveId"] = i.A },
         _ => new JsonObject { ["threadId"] = new JsonArray(i.A, i.B, i.C) },
     };
 
     /// <summary>
     /// GenerateShaderDxbcTraceRequest's blob: (GpuId &lt;&lt; 32 | stage), (a &lt;&lt; 32 | b), (c &lt;&lt; 32).
-    /// VS a/b = vertex/instance id; PS a/b = x/y, c = primitive id; CS a/b/c = dispatch thread id.
+    /// VS a/b = vertex/instance id; PS a/b = x/y, c = primitive id; CS, MS, AS a/b/c = thread id;
+    /// GS a/b = primitive id / GS instance; HS a/b = primitive id / control point; DS a = primitive id
+    /// RayGen (launch index) and work-graph node: a/b/c = thread id; the blob has no node index, so
+/// PIX traces the entry node (the GUI's MakeParam2/3 per stage; c is not sent for VS, GS, HS, DS).
     /// Response: three length-prefixed byte arrays (trace, DXBC container, PDB). Null when PIX refuses
     /// (its HRESULT and error text are returned in <paramref name="error"/>).
     /// </summary>
@@ -600,15 +631,14 @@ internal static class ShaderDebug
         new(leaves.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (JsonNode)ValueJson(kv.Value)).ToArray());
 
     /// <summary>
-    /// IL register values arrive as 32-bit hex for DXBC traces ("0x3f800000") and as "value (0xhex)" for DXIL
-    /// traces ("1.00000000 (0x3f800000)", "99 (0x63)"); the hex is also given as uint/int/float bit reinterpretations.
+    /// IL register values arrive as 32-bit hex for DXBC ("0x3f800000") and as "value (0xbits)" for
+    /// DXIL SSA values ("1.00000000 (0x3f800000)"); both are also given as uint/int/float bit
+    /// reinterpretations.
     /// </summary>
     private static JsonObject ValueJson(Var v)
     {
         var o = new JsonObject { ["name"] = v.Name, ["type"] = v.Type, ["value"] = v.Value, ["pixNanOrInf"] = v.NanOrInf };
-        string hex = v.Value.StartsWith("0x", StringComparison.Ordinal) ? v.Value[2..]
-            : v.Value.EndsWith(')') && v.Value.LastIndexOf(" (0x", StringComparison.Ordinal) is int k and > 0 ? v.Value[(k + 4)..^1] : "";
-        if (hex.Length > 0 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint bits))
+        if (Bits(v.Value) is uint bits)
         {
             float f = BitConverter.UInt32BitsToSingle(bits);
             o["bits"] = new JsonObject
@@ -620,6 +650,14 @@ internal static class ShaderDebug
             };
         }
         return o;
+    }
+
+    internal static uint? Bits(string value)
+    {
+        string? hex = null;
+        if (value.StartsWith("0x", StringComparison.Ordinal)) hex = value[2..];
+        else if (value.EndsWith(')') && value.LastIndexOf("(0x", StringComparison.Ordinal) is int at and >= 0) hex = value[(at + 3)..^1];
+        return hex != null && hex.Length <= 8 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint b) ? b : null;
     }
 
     private static JsonNode? TryNode(Func<JsonNode?> f)

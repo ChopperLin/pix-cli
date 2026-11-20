@@ -140,6 +140,18 @@ internal sealed class GpuObjectInventoryOperation : IOperation
         };
     }
 
+    /// <summary>G1.3 for wrappers: the whole-capture object inventory (cached), or, with ids, a fresh run that adds PIX's detail rows.</summary>
+    internal static JsonObject Load(OperationContext context, GpuPixtool.Run run, IReadOnlyCollection<ulong>? detailIds = null)
+    {
+        if (detailIds is { Count: > 0 })
+            return Cache(context, run, GpuL2.Request(context, run, "object-inventory", new JsonObject
+            {
+                ["op"] = "gpu.api-object-inventory",
+                ["detailIds"] = new JsonArray(detailIds.Select(i => (JsonNode)JsonValue.Create(i)!).ToArray()),
+            }), write: true)!;
+        return Cache(context, run, null, write: false) ?? Cache(context, run, GpuL2.Request(context, run, "object-inventory", new JsonObject { ["op"] = "gpu.api-object-inventory" }), write: true)!;
+    }
+
     /// <summary>The inventory is immutable per capture and build: cached like the PIX API inventories.</summary>
     private static JsonObject? Cache(OperationContext context, GpuPixtool.Run run, JsonObject? data, bool write)
     {

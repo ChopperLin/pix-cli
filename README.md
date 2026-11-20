@@ -49,8 +49,11 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.pso-usage` | PIX L2 | pipeline state history: the work items that use a PSO (from a draw's Global ID or PSO ids) |
 | `gpu.warnings` | PIX L2 | PIX warnings per group (static/dynamic analysis, sdk-layers = debug layer messages, warnings-analysis, ...) with instance tables |
 | `gpu.mesh` | PIX L2 | mesh at a draw: VS input (topology, buffers, positions, indices) and VS output vertices |
-| `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw: layout and decoded vertices |
-| `gpu.shader-debug` | PIX L2 | shader debugger for one pixel / vertex / compute thread: steps to completion (bounded, paged) with instruction offset, source line and changed registers, final IL registers, HLSL variables, call stack; trace/DXBC/PDB written to the run directory |
+| `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw (VS, MS): layout and decoded vertices; stages PIX refuses (GS/HS/DS, PS/AS) are `feature.unsupported_by_pix` |
+| `gpu.shader-debug` | PIX L2 | shader debugger for one pixel / vertex / compute, mesh or amplification thread / GS primitive+instance / HS control point / DS primitive: steps to completion (bounded, paged) with instruction offset, source line and changed registers, final IL registers, HLSL variables, call stack, IL type (DXIL / DXBC); trace/container/PDB written to the run directory |
+| `gpu.accessed-resources` | PIX API | resources the shaders of one work item actually accessed (Gather Accessed Resources), incl. SM 6.6 heap indexing with heap index |
+| `gpu.indirect-args` | wrapper | ExecuteIndirect: command signature, count buffer value, decoded commands (executed or not), checked against PIX's expansion |
+| `gpu.fence-edges` | wrapper | fence Signal → Wait edges across and within GPU queues, with fence names and values; unmatched waits and signals |
 | `gpu.shader-exceptions` | PIX L2 | NaN/Inf results per invocation (PIX's Run to NaN/Inf) for many pixels / vertices / threads in one replay: producing instruction, source line and values |
 | `gpu.shader-debugger` | PIX L2 | debugger panes for one invocation in one trace: invocation table, run to breakpoints (source lines on DXIL traces, instruction offsets), HLSL variables / changed registers per stop, reverse steps and run back; Immediates reported unsupported (2610.28) |
 | `gpu.shader-disassembly` | PIX L2 | shader IL (DXIL / DXBC) at a work item with IL↔HLSL line mappings, ISA per hardware stage where the GPU plugin provides it, compile options, IL type, blobs; one text paged by line, full texts in the run directory |

@@ -59,6 +59,7 @@ internal sealed class GpuBindingsOperation : IOperation
             new ParameterSpec("stage", "string", false, "Only bind points of this stage (PIX's stage name: VS, PS, CS, OM, IA, GLOBAL_STATE, API_PARAMETERS, ...)."),
             new ParameterSpec("referenced-only", "bool", false, "Only bind points PIX marks as referenced by the shaders.", "false"),
             GlobalIdTarget.Replay,
+            new ParameterSpec("gather-accessed", "bool", false, "First run PIX's Gather Accessed Resources pass (PIX_OP_GATHER_ACCESSED_RESOURCES, instrumented replay of the whole capture), so heap-indexed (bindless) resources and their dynamic-index / invalid / out-of-bounds facts are listed. Implies a replay.", "false"),
             Page.CursorParameter,
             Page.LimitParameter,
             new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
@@ -72,6 +73,9 @@ internal sealed class GpuBindingsOperation : IOperation
         string? stage = context.Args.Get("stage")?.ToUpperInvariant();
         bool referencedOnly = Bool(context, "referenced-only");
         string replay = GlobalIdTarget.ReplayMode(context);
+        bool gather = Bool(context, "gather-accessed");
+        if (gather && replay == "false") throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--gather-accessed true needs a replay; it cannot be combined with --replay false.");
+        if (gather) replay = "true";
         var page = Page.From(context);
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
 
@@ -83,9 +87,10 @@ internal sealed class GpuBindingsOperation : IOperation
         JsonObject Ask(bool analysis) => GpuL2.Request(context, run, analysis ? "bindings-replay" : "bindings", new JsonObject
         {
             ["op"] = "gpu.bindings", ["globalId"] = gid, ["startAnalysis"] = analysis, ["ignoreIncompatibilities"] = ignore,
+            ["gatherAccessed"] = gather,
         });
         var data = Ask(replay == "true");
-        string why = replay == "true" ? "requested" : "not needed";
+        string why = gather ? "gather-accessed pass requested" : replay == "true" ? "requested" : "not needed";
         if (replay == "auto" && NeedsAnalysis(data))
         {
             data = Ask(true);
@@ -100,7 +105,11 @@ internal sealed class GpuBindingsOperation : IOperation
         return new JsonObject
         {
             ["event"] = ev,
-            ["replay"] = new JsonObject { ["analysisRunning"] = data["analysisRunning"]!.DeepClone(), ["reason"] = why },
+            ["replay"] = new JsonObject
+            {
+                ["analysisRunning"] = data["analysisRunning"]!.DeepClone(), ["reason"] = why,
+                ["accessedResourcesGathered"] = data["accessedResourcesGathered"]?.DeepClone() ?? false, ["gatherMs"] = data["gatherMs"]?.DeepClone(),
+            },
             ["filter"] = new JsonObject { ["stage"] = stage, ["referencedOnly"] = referencedOnly },
             ["summary"] = new JsonObject
             {
@@ -117,7 +126,9 @@ internal sealed class GpuBindingsOperation : IOperation
             ["session"] = data["session"]?.DeepClone(),
             ["note"] = "PIX's Pipeline view, verbatim: 'invalid' is PIX's invalid-descriptor mark (the record's HRESULT failed); dynamicIndex is set only for root-signature-sourced records. "
                 + "state.status 'not_shown_by_pix_on_windows': PIX's Pipeline view shows no per-binding state for D3D12 on Windows and the engine leaves it unset; per-event states and barriers are gpu.resource-states. "
-                + "engineResourceId is PIX's internal id, valid only within one analysis.",
+                + "engineResourceId is PIX's internal id, valid only within one analysis. "
+                + "Heap-indexed (SM 6.6 bindless) resources and dynamic-index verdicts on descriptor tables appear only after PIX's Gather Accessed Resources pass "
+                + "(--gather-accessed true); heap-indexed records carry no dynamic-index verdict (PIX gives one only to root-signature-sourced records).",
         };
     }
 

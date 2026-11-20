@@ -29,7 +29,18 @@ internal static class Bindings
         // The list answers without a replay (fixture, 2610.28); records PIX can complete only with
         // a running analysis carry E_PIX_ANALYSIS_NOT_RUNNING or an unresolved dynamic index.
         bool analysis = request["startAnalysis"]?.GetValue<bool>() ?? true;
+        // The GUI's "Gather Accessed Resources" (PIX_OP_GATHER_ACCESSED_RESOURCES, no request blob):
+        // one instrumented pass, after which the list carries the heap-indexed (bindless) resources.
+        bool gather = request["gatherAccessed"]?.GetValue<bool>() ?? false;
+        if (gather && !analysis) throw new HostException("host.usage", "gatherAccessed needs a running analysis (startAnalysis).");
         using var session = Session.Open(capture, timeout, ignore, lockMs, startAnalysis: analysis);
+        long gatherMs = -1;
+        if (gather)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            session.Send(PixOpcode.PIX_OP_GATHER_ACCESSED_RESOURCES, null!);
+            gatherMs = sw.ElapsedMilliseconds;
+        }
         var all = ActiveResources.AcrossStages(session, gid, maxPerStage, out var first);
         var d3d = session.Document.D3d12Type;
         var oob = first.OutOfBounds;
@@ -38,6 +49,8 @@ internal static class Bindings
         {
             ["globalId"] = gid,
             ["analysisRunning"] = analysis,
+            ["accessedResourcesGathered"] = gather,
+            ["gatherMs"] = gather ? gatherMs : null,
             ["bindPointCount"] = items.Count,
             ["bindPoints"] = items,
             ["outOfBoundsAccesses"] = new JsonArray(oob.Select(a => (JsonNode)new JsonObject

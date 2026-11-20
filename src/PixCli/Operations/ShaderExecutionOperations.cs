@@ -6,26 +6,41 @@ namespace PixCli.Operations;
 
 /// <summary>
 /// Invocation coordinates for the capture shader debugger (PIX's "Debug Pixel / Vertex / Thread").
-/// cs: dispatch thread id "x[,y,z]"; ps: render-target pixel "x,y[,primitive]"; vs: "vertex[,instance]".
+/// cs, ms, as: thread id "x[,y,z]"; ps: render-target pixel "x,y[,primitive]"; vs: "vertex[,instance]";
+/// gs: "primitive[,gsInstance]"; hs: "primitive[,controlPoint]"; ds: "primitive" (the GUI's parameters per stage).
 /// Lists use ';' and the first coordinate may be a range "a-b" (gpu.shader-exceptions only).
 /// </summary>
 internal static class ShaderInvocations
 {
-    public static readonly string[] Stages = { "vs", "ps", "cs" };
+    public static readonly string[] Stages = { "vs", "ps", "cs", "gs", "hs", "ds", "ms", "as", "raygen", "node" };
 
-    public static readonly ParameterSpec Stage = new("stage", "string", true, "Shader stage to debug: vs (vertex), ps (pixel) or cs (compute thread).");
+    public static readonly ParameterSpec Stage = new("stage", "string", true,
+        "Shader stage to debug: vs (vertex), ps (pixel), cs (compute thread), gs (geometry), hs (hull), ds (domain), ms (mesh thread), as (amplification thread), raygen (DispatchRays launch index) or node (work-graph thread; PIX traces the entry node).");
 
     public static string ParseStage(OperationContext context)
     {
-        string s = (context.Args.Get("stage") ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--stage is required (vs, ps or cs).")).ToLowerInvariant();
-        return Stages.Contains(s) ? s : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--stage must be vs, ps or cs, got '{s}'.");
+        string s = (context.Args.Get("stage") ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--stage is required (" + string.Join(", ", Stages) + ").")).ToLowerInvariant();
+        return Stages.Contains(s) ? s : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--stage must be one of {string.Join(", ", Stages)}, got '{s}'.");
     }
 
     public static string Syntax(string stage) => stage switch
     {
         "cs" => "dispatch thread id x[,y,z]",
+        "ms" or "as" => "thread id x[,y,z]",
+        "raygen" => "DispatchRays launch index x[,y,z]",
+        "node" => "work-graph thread id x[,y,z] (the request carries no node index: PIX traces the entry node)",
         "ps" => "render-target pixel x,y[,primitiveId]",
+        "gs" => "primitive id[,GS instance id]",
+        "hs" => "primitive id[,control point id]",
+        "ds" => "primitive id",
         _ => "vertex id [,instance id]",
+    };
+
+    private static int MaxParts(string stage) => stage switch
+    {
+        "vs" or "gs" or "hs" => 2,
+        "ds" => 1,
+        _ => 3,
     };
 
     /// <summary>Host form {a, b, c} of one item; a range in the first coordinate expands in order.</summary>
@@ -38,7 +53,7 @@ internal static class ShaderInvocations
         {
             var parts = item.Split(',', StringSplitOptions.TrimEntries);
             int minParts = stage == "ps" ? 2 : 1;
-            if (parts.Length < minParts || parts.Length > 3 || (stage == "vs" && parts.Length > 2))
+            if (parts.Length < minParts || parts.Length > MaxParts(stage))
                 throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"Invocation '{item}' does not match {Syntax(stage)}.");
             uint[] rest = parts.Skip(1).Select(p => U(p, item)).ToArray();
             var (first, last) = Range(parts[0], item, allowMany);
@@ -87,13 +102,13 @@ internal sealed class GpuShaderDebugOperation : IOperation
         new[]
         {
             GpuPixtool.Capture, DrawTarget.GlobalId, DrawTarget.ExpectName, ShaderInvocations.Stage,
-            new ParameterSpec("invocation", "string", true, "cs: dispatch thread id x[,y,z]; ps: pixel x,y[,primitiveId]; vs: vertex id[,instance id]."),
+            new ParameterSpec("invocation", "string", true, "cs: dispatch thread id x[,y,z]; ms/as/node: thread id x[,y,z]; raygen: launch index x[,y,z]; ps: pixel x,y[,primitiveId]; vs: vertex id[,instance id]; gs: primitive id[,GS instance]; hs: primitive id[,control point]; ds: primitive id."),
             new ParameterSpec("max-steps", "int", false, "Bound on stepped instructions; steps.completed says whether the end was reached.", "4096"),
             Page.CursorParameter, Page.LimitParameter, GpuApi.QueueId,
             new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
             GpuPixtool.Timeout,
         },
-        new[] { "G4.3" });
+        new[] { "G4.3", "G4.6" });
 
     public JsonNode Execute(OperationContext context)
     {
@@ -130,8 +145,12 @@ internal sealed class GpuShaderDebugOperation : IOperation
             ["final"] = data["final"]!.DeepClone(),
             ["timings"] = data["timings"]?.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
-            ["note"] = "Values come from PIX's shader trace: PIX_OP_GET_DXBC_SHADER_TRACE, the GUI's only capture path, also for DXIL shaders (not GPU-based: "
-                + "PIX_OP_GET_GPU_SHADER_TRACE answers E_PIX_SHADER_DEBUG_NO_GPU_DEBUG on this adapter). trace.ilType is the traced container's IL (DXBC: SHEX/SHDR part; DXIL: DXIL part). "
+            ["ilType"] = data["trace"]?["ilType"]?.DeepClone(),
+            ["note"] = "Values come from PIX's capture shader trace: PIX_OP_GET_DXBC_SHADER_TRACE, the GUI's only capture path (not GPU-based: "
+                + "PIX_OP_GET_GPU_SHADER_TRACE answers E_PIX_SHADER_DEBUG_NO_GPU_DEBUG on this adapter; on the fixtures and on a game draw values equal the GPU's output). "
+                + "Despite the opcode's name it traces DXIL shaders too: ilType says which IL the traced container holds (dxil: a DXIL part; dxbc: SHEX/SHDR). "
+                + "raygen: the trace does not follow TraceRay into hit/miss shaders (the payload keeps its pre-call value). "
+                + "node: GenerateShaderDxbcTraceRequest carries no node index, so PIX traces the work graph's entry node. "
                 + "Each step is one executed IL instruction (DXBC: byte offset as printed in PIX's disassembly; DXIL: PIX's instruction number, !pix-dxil-inst-num in gpu.shader-disassembly; 1-based source line); 'changed' lists IL register "
                 + "components whose value differs from the previous step, including constants/inputs PIX starts showing when first referenced. "
                 + "Values are PIX's text (DXBC: hex; DXIL: value with hex, registers are SSA values %N) with bit reinterpretations of the hex; pixNanOrInf is PIX's per-value flag, which also marks integer bit patterns "
