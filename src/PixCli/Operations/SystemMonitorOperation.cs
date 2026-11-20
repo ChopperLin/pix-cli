@@ -72,9 +72,12 @@ internal sealed class SystemMonitorOperation : IOperation
         {
             var s = data["sampling"]!.DeepClone().AsObject();
             if (s["start"]?.GetValue<string>() is { } st && st != "ok")
-                s["state"] = st == "0x8ABC0076"
-                    ? "blocked: StartCounterCollection returned 0x8ABC0076, the same HRESULT as CollectTiming (gpu.timing); most likely the user is not in 'Performance Log Users' (unconfirmed)"
+            {
+                s["state"] = st == PerfPermission.HResult
+                    ? "blocked: StartCounterCollection returned 0x8ABC0076 = E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS (PIX's own name for it; same as CollectTiming in gpu.timing)"
                     : "failed";
+                if (st == PerfPermission.HResult) s["permissionEvidence"] = PerfPermission.Evidence();
+            }
             result["sampling"] = s;
         }
         return result;

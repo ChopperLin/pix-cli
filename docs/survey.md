@@ -534,3 +534,63 @@ The game capture was not used for these rows.
   `PIX_GET_COUNTER_DATA_DESC` is a placeholder (`UINT foo`) and the C# API ships no result type for
   `GetCounterData`.
 
+
+## Batch G (2026-11-19): performance inside a GPU capture
+
+Atoms: `gpu.timing` (G5.1), `gpu.counter-values` (G0.1 counter columns), `gpu.occupancy` (G5.2),
+`gpu.high-frequency-counters` (G5.3), `gpu.drpix` (G5.4). All official PIX API, one analysis session
+per call under the `pix-cli-pix-analysis` lock. Fixture, RTX 5080, driver 617.42, PIX 2610.28.
+
+- **0x8ABC0076 is proven to be PIX's "missing performance-logging permission".** PIX 2610.28's own
+  error enum (`Microsoft.PIX.Engine.TypeDefs.PixErrorCode`, read in `.local/decomp`) gives
+  `E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS = -1967390602` = 0x8ABC0076. The same enum names every
+  other code seen here consistently with its observed meaning (0x8ABC000F old format can migrate,
+  0x8ABC0024 analysis not running, 0x8ABC0031 PDB not loaded, 0x8ABC006F incompatible device,
+  0x8ABC0009 GPU plugins not supported). At run time Dr. PIX returns the text itself as an experiment
+  message: "E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS (0x8abc0076: The required user permissions to
+  collect performance data are missing. ... Choose 'Run as Administrator' when running PIX, or add the
+  user to the local Performance Log Users group and then reboot ...) - Failed to start ETW collection".
+  pixtool `save-high-frequency-counters` prints the same name. Read-only token check: the process token
+  has no enabled Performance Log Users (S-1-5-32-559) and Administrators is deny-only (not elevated).
+  Not proven: that granting the group makes collection work (no system setting was changed).
+  pix-cli maps it to `pix.counter_permission_missing` with `details.permissionEvidence`
+  (HRESULT, PIX name, mapping source, token facts).
+- **Gated (0x8ABC0076):** `CollectTiming` (with or without additional data sources),
+  `IPixGpuCaptureOccupancy::CollectOccupancy`, `IPixGpuCaptureHighFrequencyCounters::CollectCounterData`
+  (curated and user-defined sets), System Monitor `StartCounterCollection`, and the Dr. PIX experiments
+  that time the frame (1x1 Viewport, ForceEarlyZ, ExecuteIndirect Minimal Command Count; per-experiment
+  status, `RunExperiments` itself succeeds). Each fails within ~1-2 s of analysis start.
+- **Not gated:** `IPixGpuCaptureCounters::CollectCounters` (the old note "counter columns need the
+  permission" was wrong for this path and for pixtool `save-event-list --counters`). D3D pipeline
+  statistics and NVIDIA counters both return values. `gpu.counter-values` equals pixtool's counter
+  columns on all 34 fixture rows x 6 counters (PS/VS Invocations, IA Vertices/Primitives, CS
+  Invocations, CTAs Completed): PS Invocations 8,192 (= the 128x128/2 triangle) and IA Vertices 3 at the
+  draw, CS Invocations 64 at the dispatch. DLSSRR-OFF: all 3,109 Global IDs have values (collect 28 s,
+  78 s end to end incl. 16 s lock wait and 12 s analysis start). Values are raw UINT64; `GetDataType` is 7.
+- **Occupancy catalog** (no permission): 1 type "Wave Occupancy" (wave distribution percent of peak,
+  max 100 slots); stages 7 VTG, 4 PS, 9 Async CS, 8 Sync CS; `IsSupportedInTimingPass` FALSE.
+- **High-frequency counter catalog** (no permission): 140 counters, all provider
+  `HighFrequencyCounters-5d71decb-…` with Nsight Perf SDK metric names as algorithm description, 89 with
+  a maximum (100 for the % counters); 26 groups; 16 curated sets ("NVIDIA: Unit Throughputs", "Wave
+  Distribution", ...), none timing-pass capable, combiner overlaid or stacked. Set and group members are
+  listed under display names that differ from the catalog's ("NVIDIA: VRAM(%)" vs "VRAM Throughput(%)"),
+  but their ids are catalog ids (194/194 member references resolve), so pix-cli reports both.
+- **Plugin dependency:** occupancy and high-frequency catalogs come from the GPU plugin. With
+  `PIX_ANALYSIS_FLAG_DISABLE_GPU_PLUGINS` on the RTX 5080, or on the AMD Radeon iGPU adapter, the first
+  catalog call fails with 0x8ABC0009 `E_PIX_GPU_PLUGINS_NOT_SUPPORTED` → `feature.unsupported_by_adapter`.
+  Dr. PIX still lists its 9 experiments there.
+- **Dr. PIX:** 9 experiments, all `PIX_EXPERIMENT_SOURCE_PIX` (1x1 Viewport, ForceEarlyZ, ExecuteIndirect
+  Minimal Command Count, NonUniformResourceIndex, DebugBreak, Quad Histogram, Vertex/Primitive
+  Efficiency, Tight Resource Alignment, Bandwidth); no GPU-plugin experiments on RTX 5080, the AMD iGPU or
+  DLSSRR-OFF. `RunExperiments(params, callback, progress, null)` returns a collection of
+  `IPixGpuCaptureExperimentResult` (the callback fires too); the range is two PIX-created
+  `PIX_EVENT_INFO`s (first/last event of one queue; the whole queue = index 0..n-1). Metrics are rows
+  (group, name, value label, `PIX_VALUE`, depth): numeric values carry a format specifier (uint64 =
+  0x00030040), many cells are strings ("96.97%"), result links are HTML (`pixnavlink:///4/<GID>`).
+  Fixture: Quad Histogram 2,112 quads (64 x 1, 0 x 2, 64 x 3, 1,984 x 4 pixels = 8,192 pixels);
+  Vertex/Primitive Efficiency 1 primitive, 1 draw, 0 culled; NonUniformResourceIndex lists GIDs 2 and 6
+  ("Shader Model 6.0+ required": DXBC shaders); Tight Resource Alignment "No placed resources found:
+  experiment skipped"; Bandwidth returns 0 for every utilization (unexplained; not an oracle).
+  Range = the dispatch only: 0 quads, 0 primitives. DebugBreak is never run by the tests.
+- Not done: G5.1 "overlap across queues" (one queue per call; the fixture has one GPU queue) and the
+  pixtool `save-high-frequency-counters` wrapper (also gated; the API path covers catalog + selection).

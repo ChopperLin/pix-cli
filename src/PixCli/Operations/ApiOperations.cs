@@ -460,6 +460,7 @@ internal sealed class GpuTimingOperation : IOperation
             GpuApi.QueueId,
             new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items."),
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
+            new ParameterSpec("additional-data-sources", "bool", false, "Also collect PIX's pre-determined timing-pass data sources (occupancy, high-frequency counters); reported as hasOccupancyData / hasHighFrequencyCounterData (read them with gpu.occupancy / gpu.high-frequency-counters --source timing-pass).", "false"),
             GpuReplayCheckOperation.Flags,
             GpuReplayCheckOperation.AdapterId,
             Page.CursorParameter,
@@ -478,6 +479,7 @@ internal sealed class GpuTimingOperation : IOperation
 
         var request = GpuReplayCheckOperation.AnalysisRequest(context, "gpu.timing");
         request["queueId"] = queue["id"]!.GetValue<uint>();
+        request["collectAdditionalDataSources"] = PerfArgs.Bool(context, "additional-data-sources", false);
         var data = GpuApi.Request(context, run, "timing", request);
         if (data["queue"]!["eventCount"]!.GetValue<int>() != events.Count)
             throw new PixCliException(ErrorCodes.Internal, "Timing queue event count differs from the event list.");
@@ -500,6 +502,13 @@ internal sealed class GpuTimingOperation : IOperation
         result["queue"] = queue.DeepClone();
         result["eventsWithTiming"] = data["events"]!.AsArray().Count;
         result["units"] = "undocumented by the PIX API (PIX_EVENT_TIMING); see survey for the observed unit";
+        result["additionalDataSources"] = new JsonObject
+        {
+            ["requested"] = data["collectAdditionalDataSources"]?.DeepClone(),
+            ["hasOccupancyData"] = data["hasOccupancyData"]?.DeepClone(),
+            ["hasHighFrequencyCounterData"] = data["hasHighFrequencyCounterData"]?.DeepClone(),
+        };
+        result["timings"] = PerfArgs.Timings(data, "collectTimingMs");
         result["analysis"] = data["analysis"]?.DeepClone();
         return result;
     }

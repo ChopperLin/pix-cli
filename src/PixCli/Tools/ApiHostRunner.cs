@@ -143,6 +143,15 @@ public sealed class ApiHostRunner
             "l2.request_failed" => new PixCliException(ErrorCodes.L2RequestFailed, message, null, details),
             "l2.request_cancelled" => new PixCliException(ErrorCodes.L2RequestCancelled, message, null, details),
             "feature.unsupported_by_adapter" => new PixCliException(ErrorCodes.FeatureUnsupportedByAdapter, message, null, details),
+            "perf.permission_missing" => PerfPermission.Exception(message, details),
+            "perf.collection_failed" => new PixCliException(ErrorCodes.PerfCollectionFailed, message,
+                PixCliException.RecoveryAction("check_replay", "PIX's collection call failed; see details.hresult / details.pixError. Run gpu.replay-check for the replay verdict."), details),
+            "perf.data_absent" => new PixCliException(ErrorCodes.PerfDataAbsent, message,
+                PixCliException.RecoveryAction("use_standalone", "The timing pass did not collect this data source; retry with --source standalone."), details),
+            "counter.not_found" => new PixCliException(ErrorCodes.CounterNotFound, message,
+                PixCliException.RecoveryAction("list_counters", "Run the operation with --collect false (or gpu.counters) and pass exact names from its catalog."), details),
+            "experiment.not_found" => new PixCliException(ErrorCodes.ExperimentNotFound, message,
+                PixCliException.RecoveryAction("list_experiments", "Run gpu.drpix without --experiments and pass an exact name or GUID."), details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
     }
