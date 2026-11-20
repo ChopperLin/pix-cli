@@ -37,6 +37,24 @@ public static class ContextSwitches
     public static List<Switch> ForProcess(TimingDatabase db, long pid, long begin, long end) =>
         Query(db, "(+FromProcThreadId >> 32) = $p or (+ToProcThreadId >> 32) = $p", begin, end, ("$p", pid));
 
+    /// <summary>
+    /// The core running the thread at time t, as PIX's QueryCoreForThreadAtTime answers (matched on 1,005 random
+    /// (thread, time) probes of the oracle capture, which has switches lost in recording): the thread's first switch
+    /// at or after t decides (a switch-out: its core; a switch-in: not running); with no later switch, its last switch
+    /// before t (a switch-in: its core). So the running interval is (switch-in, switch-out]. null = not running (PIX:
+    /// core 0xFFFFFFFF).
+    /// </summary>
+    public static long? CoreForThreadAt(TimingDatabase db, long procThreadId, long t)
+    {
+        var next = db.Rows("select Core c, FromProcThreadId f, ToProcThreadId t from ContextSwitch where (+FromProcThreadId = $p or +ToProcThreadId = $p) and +Timestamp >= $t order by Timestamp, rowid limit 1",
+            ("$p", procThreadId), ("$t", t));
+        if (next.Count == 1)
+            return TimingCommon.L(next[0]["f"]) == procThreadId && TimingCommon.L(next[0]["t"]) != procThreadId ? TimingCommon.L(next[0]["c"]) : null;
+        var prior = db.Rows("select Core c, FromProcThreadId f, ToProcThreadId t from ContextSwitch where (+FromProcThreadId = $p or +ToProcThreadId = $p) and +Timestamp < $t order by Timestamp desc, rowid desc limit 1",
+            ("$p", procThreadId), ("$t", t));
+        return prior.Count == 1 && TimingCommon.L(prior[0]["t"]) == procThreadId && TimingCommon.L(prior[0]["f"]) != procThreadId ? TimingCommon.L(prior[0]["c"]) : null;
+    }
+
     public static Dictionary<long, Ready> ReadyInfo(TimingDatabase db, IEnumerable<long> readyIds)
     {
         var d = new Dictionary<long, Ready>();

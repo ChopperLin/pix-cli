@@ -257,14 +257,15 @@ internal sealed class TimingExecutionsOperation : IOperation
         var (begin, end, rangeName) = TimingCommon.Bound(context, db);
 
         string sql = side == "cpu"
-            ? @"select BeginTimestamp b, EndTimestamp e, Level lvl, ThreadRowId owner from PixCpuExecution
+            ? @"select rowid id, BeginTimestamp b, EndTimestamp e, Level lvl, ThreadRowId owner from PixCpuExecution
                 where EventId = $id and BeginTimestamp >= $b and EndTimestamp <= $e order by BeginTimestamp, Level"
-            : @"select BeginTimestamp b, EndTimestamp e, Level lvl, ApiCommandQueueId owner from PixGpuExecution
+            : @"select rowid id, BeginTimestamp b, EndTimestamp e, Level lvl, ApiCommandQueueId owner from PixGpuExecution
                 where EventId = $id and BeginTimestamp >= $b and EndTimestamp <= $e order by BeginTimestamp, Level";
         var rows = db.Rows(sql, ("$id", eventId), ("$b", begin), ("$e", end));
 
         var result = page.Apply(rows, r => new JsonObject
         {
+            ["executionRowId"] = TimingCommon.L(r["id"]),
             ["beginNs"] = TimingCommon.L(r["b"]),
             ["endNs"] = TimingCommon.L(r["e"]),
             ["durationNs"] = TimingCommon.L(r["e"]) - TimingCommon.L(r["b"]),

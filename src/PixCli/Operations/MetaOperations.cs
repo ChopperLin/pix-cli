@@ -77,6 +77,8 @@ public static class OperationCatalog
         new TimingWaitsOperation(),
         new TimingCpuUsageOperation(),
         new TimingEventPivotOperation(),
+        new TimingHotPathOperation(),
+        new TimingNormalizationOperation(),
         new GpuOccupancyOperation(),
         new GpuHighFrequencyCountersOperation(),
         new GpuDrPixOperation(),
