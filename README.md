@@ -42,6 +42,10 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw: layout and decoded vertices |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
+| `gpu.shader-tables` | PIX API | shader tables of a DispatchRays: call ranges, records with export name, identifier, local root signature and decoded root arguments; no replay |
+| `gpu.acceleration-structure` | PIX L2 | acceleration structure at a DispatchRays or AS build: instances (transform, id, mask, hit group, flags), BLAS geometries with decoded vertices/indices |
+| `gpu.dxr-invocations` | PIX L2 | DXR invocations of a DispatchRays: totals, counts per shader kind, per-ray entries (index, origin, direction, TMin, TCurrent, flags), filtered and paged |
+| `gpu.work-graph` | PIX API + L2 | work graph at a DispatchGraph: program type and global root signature (API), nodes with PIX's node info (L2) |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
 | `gpu.debug-layer` | pixtool | replay with the D3D12 debug layer: pass/fail verdict plus notable replay log entries (paged); pixtool gives no messages |

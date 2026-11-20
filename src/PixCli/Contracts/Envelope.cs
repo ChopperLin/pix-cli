@@ -49,6 +49,10 @@ public static class ErrorCodes
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
+    public const string StateNotRaytracing = "state.not_raytracing";
+    public const string StateNotWorkGraph = "state.not_work_graph";
+    public const string EventNotDispatchRays = "event.not_dispatch_rays";
+    public const string ResourceAmbiguous = "resource.ambiguous";
     public const string Internal = "internal.error";
 }
 

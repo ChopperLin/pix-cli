@@ -143,6 +143,14 @@ public sealed class ApiHostRunner
             "l2.request_failed" => new PixCliException(ErrorCodes.L2RequestFailed, message, null, details),
             "l2.request_cancelled" => new PixCliException(ErrorCodes.L2RequestCancelled, message, null, details),
             "feature.unsupported_by_adapter" => new PixCliException(ErrorCodes.FeatureUnsupportedByAdapter, message, null, details),
+            "state.not_raytracing" => new PixCliException(ErrorCodes.StateNotRaytracing, message,
+                PixCliException.RecoveryAction("pick_dispatch_rays", "Pick a DispatchRays event (gpu.events --name-contains DispatchRays)."), details),
+            "state.not_work_graph" => new PixCliException(ErrorCodes.StateNotWorkGraph, message,
+                PixCliException.RecoveryAction("pick_dispatch_graph", "Pick a DispatchGraph event (gpu.events --name-contains DispatchGraph)."), details),
+            "event.not_dispatch_rays" => new PixCliException(ErrorCodes.EventNotDispatchRays, message,
+                PixCliException.RecoveryAction("pick_dispatch_rays", "Pick a DispatchRays event (gpu.events --name-contains DispatchRays)."), details),
+            "resource.ambiguous" => new PixCliException(ErrorCodes.ResourceAmbiguous, message,
+                PixCliException.RecoveryAction("pass_api_object_id", "Pass --api-object-id of one of the listed acceleration structures."), details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
     }

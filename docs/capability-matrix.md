@@ -145,14 +145,14 @@ GPU/driver (see survey).
 | G5.4 | Vendor deep analysis | Vendor-plugin analysis blocks | API (partial) | `IPixGpuCaptureDrPix` experiments (`PIX_EXPERIMENT_SOURCE_GPU_PLUGIN`) | G1.1 | probe-lead |
 | G5.5 | LOD stats | Texture LOD usage | L2 | `LodStatsRequest` | G3.1 | probe-lead |
 
-## G6 — ray tracing and work graphs (needs an RT / work graph fixture)
+## G6 — ray tracing and work graphs (closed on `fixtures/d3d12-rt-fixture`)
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G6.1 | Acceleration structure view | TLAS/BLAS instances and geometry | L2 | `AccelerationStructureRequest`, `WinPixAccelerationStructureRequest` | G3.1 | probe-lead |
-| G6.2 | Shader table view | Shader records, root arguments | API | `IPixRaytracingPipeline::GetShaderTable` → `IPixShaderTable` | G2.6 | probe-lead |
-| G6.3 | DXR invocations | DispatchRays invocation data | L2 | `WinPixDxrInvocationsRequest` | G6.2 | probe-lead |
-| G6.4 | Work graphs | Node info | API (partial) / L2 | `IPixStateObject::GetDesc`; node info: `ViewWorkGraphsNodeInfoRequest` | G2.1 | probe-lead |
+| G6.1 | Acceleration structure view | TLAS/BLAS instances and geometry | L2 | `WinPixAccelerationStructureRequest` (`PIX_OP_VIEW_ACCELERATION_STRUCTURE`); bound AS from `PIX_OP_GET_ACTIVE_RESOURCES_LIST` per shader-record stage | G3.1 | verified (`gpu.acceleration-structure`: RT fixture DispatchRays GID 6 → bound TLAS `FixtureRtTlas`, 2 instances with the oracle transforms, InstanceID 10/20, mask 255, hit group 0/1, flags NONE/TRIANGLE_CULL_DISABLE; BLAS: 1 opaque triangle, vertices (-0.5,-0.5,0) (0,0.5,0) (0.5,-0.5,0), 2 instances; BLAS also at its build GID 2 by name; blob consumed exactly) |
+| G6.2 | Shader table view | Shader records, root arguments | API | `IPixRaytracingPipeline::GetShaderTable` → `IPixShaderTable` / `IPixShaderRecord`, joined with the DispatchRays `ApiCallData` ranges | G2.6 | verified (`gpu.shader-tables`, no replay: RayGen, Miss, 2 × HitGroup with local root signature and root constants (1,0,0,1) / (0,1,0,1), backing `FixtureRtShaderTable`, callable absent; PIX's miss table runs to the buffer end, 6 records of which 1 is dispatched, labelled per record) |
+| G6.3 | DXR invocations | DispatchRays invocation data | L2 | `WinPixDxrInvocationsRequest` (`PIX_OP_GET_DXR_INVOCATIONS`) | G6.2 | verified (`gpu.dxr-invocations`: 65,536 invocations, ClosestHit 4,096 = 2 × 2,048 hit pixels, Miss 61,440; ray (64,138) TCurrent 1.0, (192,138) 2.0, misses 100; full log to the run directory) |
+| G6.4 | Work graphs | Node info | API (partial) / L2 | program type and global root signature: `IPixProgramState` (no `IPixStateObject` reachable); nodes: `PIX_OP_GET_ACTIVE_RESOURCES_LIST` tail + `ViewWorkGraphsNodeInfoRequest` | G2.1 | verified (`gpu.work-graph`: RT+WG fixture DispatchGraph GID 8, nodes WgEntry (index 0, entrypoint 0, record 4 bytes) and WgLeaf (index 1, not an entrypoint), 9 PIX info elements per node) |
 
 ## G7 — editing and visualizers
 

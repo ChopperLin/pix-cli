@@ -526,3 +526,86 @@ The game capture was not used for these rows.
   capture of the fixture: ~3 s; two captures + `save-all-captures`: PIX names them
   `yyyy_MM_dd__HH_mm_s.wpix`, `….1.wpix`.
 
+## Batch F (2026-11-19): ray tracing and work graphs (G6.1–G6.4)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080, driver 32.0.16.1742, Windows 11 26100.
+
+- **Fixture.** `fixtures/d3d12-rt-fixture` is a second app, so the `d3d12-fixture` oracle is
+  unchanged. Its DXIL comes from the Windows SDK's dxc (10.0.26100, dxcompiler 1.8.2502.11;
+  `lib_6_3`, `lib_6_8`). The in-box D3D12 runtime (10.0.26100.9278) reports raytracing tier 1.2
+  and work graphs tier 1.0 with no Agility SDK, so none was used or accepted. PIX ships its own
+  Agility SDK copies for replay (`AgilitySDK` 1.620.1, `AgilitySDK_Preview` 1.722.0), and the
+  NuGet cache holds Microsoft.Direct3D.D3D12 1.616.0. Neither is used.
+- **Captures.** Both were taken with `acquire.gpu-capture` and are 328,978 bytes:
+  - `fixture-rt.wpix`: SHA-256 `5dcc4435…`.
+  - `fixture-rt-wg.wpix` (`FIXTURE_WORK_GRAPH=1`): SHA-256 `d32b7b16…`.
+  - pixtool's `save-event-list` and the PIX API event list are equal (index, name, Global ID,
+    parent): 25 events with 11 Global IDs, and 31 with 14.
+  - `gpu.resource` on `FixtureRtOutput` after DispatchRays (GID 6) gives 2,048 red, 2,048 green
+    and 61,440 blue texels, as the oracle predicts. `FixtureWgOut` after DispatchGraph (GID 8)
+    reads 100, 110, 120, 130. PIX replays both DXR and work graphs on this machine.
+- **`gpu.state` at DispatchRays** fails with `state.unavailable`. The program type is
+  `D3D12_PROGRAM_TYPE_RAYTRACING_PIPELINE`, and `GetGpuProgram<IPixGenericPipeline>` throws
+  E_NOINTERFACE. Raytracing state goes through `IPixRaytracingPipeline` (`gpu.shader-tables`).
+- **Shader tables, PIX API (G6.2).** All of this works on the static document, with no replay.
+  - The ray generation table has 1 record, but its raw bytes are 256: from the start address to
+    the end of the buffer.
+  - The miss table has 6 records and 192 bytes. PIX cuts the rest of the buffer into 32-byte
+    slots and names each slot by matching its identifier: slots 2 and 4 come back as
+    `HitGroup`. The call's range is 1 record.
+  - The hit group table has 2 records in 128 bytes. Each record carries the export name
+    `HitGroup` and the local root signature `FixtureRtHitLocalRootSignature`.
+  - `GetShaderTable(CALLABLE)` returns E_FAIL when the call's callable range is null.
+    `GetLocalRootSignature` returns E_FAIL on records without one, and pix-cli reports that as
+    absent.
+  - `GetShaders` on the raytracing and work graph programs lists 0 shaders on the static
+    document.
+  - So pix-cli cuts the records at the DispatchRays stride (from `ApiCallData`) and marks the
+    records past the call's range. It decodes root arguments by the local root signature:
+    record 0 is (1,0,0,1) and record 1 is (0,1,0,1).
+- **State objects are not reachable through the PIX API.** `GetD3D12ApiObjects` returns only
+  RESOURCE objects (12 on the work graph capture). The work graph program does not
+  QueryInterface to `IPixStateObject`, so `IPixStateObject::GetDesc` stays out of reach. G6.4's
+  API part is program type and global root signature only.
+- **Active resource list (L2, `PIX_OP_GET_ACTIVE_RESOURCES_LIST`).**
+  - At stage NONE PIX lists the shader table bindings, the global root signature and state
+    object, and the per-record shaders. The table bindings are RAYGEN_SHADER_RECORD 256 bytes,
+    MISS 192 and HIT_GROUP 128, the same sizes as the API.
+  - The TLAS appears only when querying stage RAYGEN_SHADER_RECORD/0, as binding SRV of type
+    ACCELERATION_STRUCTURE.
+  - At a build the destination is BUILD_DST under stage NONE.
+  - The blob tails (raytracing record counts, out-of-bounds list, work graph nodes) are present,
+    and every blob is consumed exactly.
+  - Each API AS buffer has two engine ids: TLAS 8 → 6 (AS) and 8 (BUFFER); BLAS 9 → 2 (AS) and
+    5 (BUFFER). The AS view uses the AS-typed id that is bound at the work item.
+- **AS view (G6.1).** These come from `WinPixAccelerationStructureRequest` with PIX's public
+  class, parsed in the layout of the GUI's hierarchy tree. The TLAS response contains its BLAS.
+  - TLAS at GID 6: 2 instances and 1 BLAS.
+  - The BLAS geometry is 3 R32G32B32 vertices with no index buffer: index format UNKNOWN, count
+    0, although the build used R16 indices 0,1,2. The geometry blob is 36 bytes.
+    `sizeInVideoMemory` is 2,560, equal to the BLAS buffer size.
+  - Viewing the BLAS itself gives 1 instance. `--before true` at the BLAS build returns the same
+    BLAS. Inferred, not verified: PIX recreates it from the previous frame's build.
+  - The CLAS, clustered BLAS, OMM and partition sections are parsed, but no fixture has them.
+- **DXR invocations (G6.3).** One request returns 65,536 entries in 3,407,880 bytes
+  (8 + 52 × n). PIX logs no ray generation entries. The log order is the GPU's: two replays of
+  the same capture gave different blob hashes. pix-cli therefore orders by DispatchRaysIndex
+  (z, y, x) and keeps PIX's position as `logPosition`.
+- **Work graph nodes (G6.4).**
+  - The node list is the tail of the active resource list:
+    - `WgEntry`: index 0, entrypoint 0.
+    - `WgLeaf`: index 1, entrypoint 0xFFFFFFFF.
+  - `ViewWorkGraphsNodeInfoRequest` (stage DISPATCHGRAPH_NODE_SHADER/node index) returns 9 data
+    elements per node: Name, ArrayIndex, ShaderName, NodeLocalRootArgumentsTableIndex,
+    EntrypointIndex, EntrypointRecordSizeInBytes (4 for `WgEntry`, 0xFFFFFFFF otherwise) and
+    EntrypointRecordAlignmentInBytes.
+  - PIX titles both nodes' root element "Node 0 Info". pix-cli keeps that text verbatim.
+- **Cost.** Each L2 call: headless start ~1.2 s, open 0.25–1.0 s, analysis start 1.1–1.5 s. Lock
+  waits of up to 18 s came from parallel agents. Every run reported no leftover processes.
+- **Not wrapped.**
+  - `PIX_OP_EXPORT_BVH` / `PIX_OP_OPEN_BVH` (they write files or start a viewer).
+  - TLAS edit patches (`AccelerationStructureRequest`). This request mutates replay state and
+    has no GUI caller in 2610.28.
+  - `PIX_OP_VIEW_SHADER_TABLE`: the PIX API already exposes the records (rule 1), so it is not
+    cross-checked against the GUI's shader table view.
+  - `PIX_OP_VIEW_DISPATCHGRAPH_NODE_CPU_INPUT` (DispatchGraph CPU input records).

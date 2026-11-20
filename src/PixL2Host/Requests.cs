@@ -29,6 +29,9 @@ internal static class Requests
             "gpu.mesh-input" => Geometry.MeshInput(capture, request, timeout, ignore, lockMs),
             "gpu.mesh" => Geometry.Mesh(capture, request, timeout, ignore, lockMs),
             "gpu.shader-output" => Geometry.ShaderOutput(capture, request, timeout, ignore, lockMs),
+            "gpu.acceleration-structure" => AccelerationStructure.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.dxr-invocations" => DxrInvocations.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.work-graph-nodes" => WorkGraphNodes.Run(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }
