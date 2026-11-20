@@ -47,6 +47,9 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw: layout and decoded vertices |
 | `gpu.shader-debug` | PIX L2 | shader debugger for one pixel / vertex / compute thread: steps to completion (bounded, paged) with instruction offset, source line and changed registers, final IL registers, HLSL variables, call stack; trace/DXBC/PDB written to the run directory |
 | `gpu.shader-exceptions` | PIX L2 | NaN/Inf results per invocation (PIX's Run to NaN/Inf) for many pixels / vertices / threads in one replay: producing instruction, source line and values |
+| `gpu.shader-debugger` | PIX L2 | debugger panes for one invocation in one trace: invocation table, run to breakpoints (source lines on DXIL traces, instruction offsets), HLSL variables / changed registers per stop, reverse steps and run back; Immediates reported unsupported (2610.28) |
+| `gpu.shader-disassembly` | PIX L2 | shader IL (DXIL / DXBC) at a work item with IL↔HLSL line mappings, ISA per hardware stage where the GPU plugin provides it, compile options, IL type, blobs; one text paged by line, full texts in the run directory |
+| `gpu.buffer-format` | PIX L2 + PIX API | buffer viewer formats of the bound buffers (cbuffer layout, structured element, vertex layout) parsed into leaf fields; `--decode` decodes one buffer's bytes (G3.4) |
 | `gpu.shader-stats` | PIX API | invocation counts at a draw/dispatch (D3D pipeline statistics) and live shader profiling where the GPU plugin supports it |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |

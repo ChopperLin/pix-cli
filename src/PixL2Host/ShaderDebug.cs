@@ -171,6 +171,259 @@ internal static class ShaderDebug
         };
     }
 
+    /// <summary>
+    /// G4.7: the debugger panes over one invocation's trace, as the GUI drives them: the invocation
+    /// table (INVOCATION_COLUMN_NAMES / INVOCATION_DATA), breakpoints from source lines
+    /// (OFFSETS_FROM_SOURCE_LOCATION → TOGGLE_BREAKPOINT) or instruction offsets, Run (GO forward)
+    /// from stop to stop with the HLSL / IL variables and the Immediates expressions
+    /// (GET_SHADER_DEBUG_IMMEDIATES) at each stop, then reverse stepping (STEP back) and Run back
+    /// (GO backward) from the last stop. One trace, one sequence; nothing carries over between calls.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static JsonObject Debugger(string capture, JsonObject request, TimeSpan timeout, bool ignore, int lockMs)
+    {
+        var (gid, stage, stageName) = Target(request);
+        var inv = Invocation(request["invocation"] as JsonObject ?? throw new HostException("host.usage", "request.invocation is required."));
+        var breakpoints = (request["breakpoints"] as JsonArray)?.Select(b => b!.AsObject()).ToList() ?? new List<JsonObject>();
+        var expressions = (request["evaluate"] as JsonArray)?.Select(e => e!.GetValue<string>()).ToList() ?? new List<string>();
+        int maxStops = request["maxStops"]?.GetValue<int>() ?? 16;
+        int reverseSteps = request["reverseSteps"]?.GetValue<int>() ?? 0;
+        bool runBack = request["runBack"]?.GetValue<bool>() ?? false;
+        int maxVariables = request["maxVariables"]?.GetValue<int>() ?? 256;
+
+        using var session = Session.Open(capture, timeout, ignore, lockMs);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var trace = GenerateTrace(session, gid, stage, inv, out var traceError);
+        long traceMs = sw.ElapsedMilliseconds;
+        if (trace == null)
+            throw NoInvocation(traceError)
+                ? new HostException("debug.no_invocation", $"PIX has no {stageName} invocation {InvText(inv)} at Global ID {gid} (E_PIX_SHADER_DEBUG_NO_INVOCATION_RECORDS).", traceError)
+                : new HostException("debug.trace_failed", $"PIX could not trace {stageName} invocation {InvText(inv)} at Global ID {gid}.", traceError);
+        sw.Restart();
+
+        var start = Position(session);
+        JsonObject? file = trace.HasDebugInfo ? TryNode(() => SourceFile(session)) as JsonObject : null;
+        var result = new JsonObject
+        {
+            ["globalId"] = gid,
+            ["stage"] = stageName,
+            ["invocation"] = InvJson(stageName, inv),
+            ["trace"] = trace.Describe(request["artifactDir"]?.GetValue<string>()),
+            ["sourceLevel"] = trace.HasDebugInfo ? "available" : "missing_pdb",
+            ["sourceFile"] = trace.HasDebugInfo ? file?.DeepClone() : new JsonObject { ["state"] = "missing_pdb" },
+            ["invocationTable"] = InvocationTable(session),
+            ["start"] = start.ToJson(),
+        };
+
+        // Breakpoints: each source line resolves to PIX's instruction offsets, every offset is set.
+        var bpOut = new JsonArray();
+        var set = new SortedSet<ulong>();
+        foreach (var b in breakpoints)
+        {
+            var o = new JsonObject();
+            var offsets = new List<ulong>();
+            if (b["instructionOffset"] is JsonValue off)
+            {
+                o["instructionOffset"] = off.GetValue<ulong>();
+                offsets.Add(off.GetValue<ulong>());
+            }
+            else
+            {
+                int line = b["line"]?.GetValue<int>() ?? throw new HostException("host.usage", "A breakpoint needs line or instructionOffset.");
+                o["line"] = line;
+                ulong fileId = b["fileId"]?.GetValue<ulong>() ?? (file?["id"]?.GetValue<ulong>() ?? 0);
+                string path = b["file"]?.GetValue<string>() ?? file?["path"]?.GetValue<string>() ?? "";
+                o["file"] = new JsonObject { ["id"] = fileId, ["path"] = path };
+                if (!trace.HasDebugInfo)
+                {
+                    o["state"] = "missing_pdb";
+                    bpOut.Add(o);
+                    continue;
+                }
+                // The GUI passes its 0-based editor line with the source file's id and path, then retries with id 0
+                // (GpuCaptureShaderDebugController.MapSourceLocationToInstructionOffsets).
+                RawEngineRequest Map(ulong id) => session.TrySend(PixOpcode.PIX_OP_GET_SHADER_DEBUG_OFFSETS_FROM_SOURCE_LOCATION,
+                    new BlobBuilder().Append(id).AppendUnicodeString(path).Append(line - 1).Append(0).ToBlob());
+                var req = Map(fileId);
+                if (req.Result.Failed && fileId != 0) req = Map(0);
+                if (req.Result.Failed)
+                {
+                    o["state"] = "unresolved";
+                    o["hresult"] = $"0x{req.Result.ErrorCode:X8}";
+                    o["error"] = req.Result.ErrorCodeName;
+                    bpOut.Add(o);
+                    continue;
+                }
+                var p = new BlobParser(req.ResponseBlob ?? Array.Empty<byte>());
+                int n = p.ParseStruct<int>();
+                for (int i = 0; i < n; i++) offsets.Add(p.ParseStruct<ulong>());
+                if (p.BytesRemaining != 0) throw new HostException("l2.unexpected_shape", $"Source location offsets have {p.BytesRemaining} unexplained bytes.");
+            }
+            var bound = new JsonArray();
+            foreach (var x in offsets)
+            {
+                var r = session.TrySend(PixOpcode.PIX_OP_GET_SHADER_DEBUG_TOGGLE_BREAKPOINT,
+                    new BlobBuilder().Append(1).Append(x).AppendAsciiString("").Append(0).ToBlob());
+                var e = new JsonObject { ["instructionOffset"] = x, ["set"] = r.Result.Succeeded };
+                if (r.Result.Failed)
+                {
+                    var q = new BlobParser(r.ResponseBlob ?? Array.Empty<byte>());
+                    e["hresult"] = $"0x{r.Result.ErrorCode:X8}";
+                    e["pixMessage"] = q.BytesRemaining > 0 && q.ParseAsciiString(out string m) ? m : null;
+                }
+                else set.Add(x);
+                bound.Add(e);
+            }
+            o["state"] ??= offsets.Count == 0 ? "no_instructions" : "set";
+            o["offsets"] = bound;
+            bpOut.Add(o);
+        }
+        result["breakpoints"] = bpOut;
+
+        // Run from stop to stop (GO forward stops at a breakpoint or the end of the trace).
+        var stops = new JsonArray();
+        var prev = Leaves(Variables(session, preferHlsl: false));
+        bool reachedEnd = false;
+        if (breakpoints.Count > 0)
+        {
+            while (stops.Count < maxStops)
+            {
+                if (!CanStep(session).Forward) { reachedEnd = true; break; }
+                Send(session, PixOpcode.PIX_OP_GET_SHADER_DEBUG_GO, new BlobBuilder().Append(1).Append(0).ToBlob());
+                var pos = Position(session);
+                var can = CanStep(session);
+                var now = Leaves(Variables(session, preferHlsl: false));
+                stops.Add(new JsonObject
+                {
+                    ["stop"] = stops.Count,
+                    ["position"] = pos.ToJson(),
+                    ["atBreakpoint"] = set.Contains(pos.Offset),
+                    ["atEnd"] = !can.Forward,
+                    ["changedSincePrevious"] = BoundedArray(Changed(prev, now), maxVariables),
+                    ["hlsl"] = trace.HasDebugInfo ? TryNode(() => Bounded(Leaves(Variables(session, preferHlsl: true)), maxVariables)) : new JsonObject { ["state"] = "missing_pdb" },
+                    ["evaluate"] = Evaluate(session, expressions),
+                });
+                prev = now;
+                if (!can.Forward) { reachedEnd = true; break; }
+            }
+        }
+        result["run"] = new JsonObject { ["stops"] = stops, ["maxStops"] = maxStops, ["reachedEnd"] = reachedEnd, ["breakpointsSet"] = set.Count };
+        if (breakpoints.Count == 0) result["evaluateAtStart"] = Evaluate(session, expressions);
+
+        // Reverse stepping from where the run stopped (or the start when nothing ran).
+        var back = new JsonArray();
+        for (int i = 0; i < reverseSteps; i++)
+        {
+            if (!CanStep(session).Back) break;
+            var after = Leaves(Variables(session, preferHlsl: false));
+            Step(session, StepBackIn);
+            var pos = Position(session);
+            var before = Leaves(Variables(session, preferHlsl: false));
+            back.Add(new JsonObject
+            {
+                ["step"] = i,
+                ["position"] = pos.ToJson(),
+                // Values the un-executed instruction had written (state after it → state before it).
+                ["undone"] = Undone(before, after),
+            });
+        }
+        JsonObject? runBackStop = null;
+        if (runBack)
+        {
+            Send(session, PixOpcode.PIX_OP_GET_SHADER_DEBUG_GO, new BlobBuilder().Append(0).Append(0).ToBlob());
+            var pos = Position(session);
+            var can = CanStep(session);
+            runBackStop = new JsonObject { ["position"] = pos.ToJson(), ["atBreakpoint"] = set.Contains(pos.Offset), ["atStart"] = !can.Back, ["evaluate"] = Evaluate(session, expressions) };
+        }
+        result["reverse"] = new JsonObject { ["requestedSteps"] = reverseSteps, ["steps"] = back, ["runBack"] = runBackStop };
+        result["timings"] = new JsonObject { ["traceMs"] = traceMs, ["debuggerMs"] = sw.ElapsedMilliseconds };
+        result["session"] = session.Steps.DeepClone();
+        return result;
+    }
+
+    /// <summary>INVOCATION_COLUMN_NAMES (u32 n, then name + u32 isHex) and INVOCATION_DATA (u32 rows, u32 columns,
+    /// per row u32 hasChildren + strings, optional i32 stage-name column).</summary>
+    private static JsonObject InvocationTable(Session session)
+    {
+        var names = session.TrySend(PixOpcode.PIX_OP_GET_SHADER_DEBUG_INVOCATION_COLUMN_NAMES, null);
+        if (names.Result.Failed) return new JsonObject { ["state"] = "failed", ["hresult"] = $"0x{names.Result.ErrorCode:X8}", ["error"] = names.Result.ErrorCodeName };
+        var p = new BlobParser(names.ResponseBlob ?? Array.Empty<byte>());
+        uint nc = p.ParseStruct<uint>();
+        var cols = new JsonArray();
+        for (int i = 0; i < nc; i++) cols.Add(new JsonObject { ["name"] = p.ParseUnicodeString(), ["isHex"] = p.ParseStruct<uint>() == 1 });
+        if (p.BytesRemaining != 0) throw new HostException("l2.unexpected_shape", $"Invocation column names have {p.BytesRemaining} unexplained bytes.");
+        var data = session.TrySend(PixOpcode.PIX_OP_GET_SHADER_DEBUG_INVOCATION_DATA, null);
+        if (data.Result.Failed) return new JsonObject { ["state"] = "failed", ["columns"] = cols, ["hresult"] = $"0x{data.Result.ErrorCode:X8}", ["error"] = data.Result.ErrorCodeName };
+        var q = new BlobParser(data.ResponseBlob ?? Array.Empty<byte>());
+        uint rows = q.ParseStruct<uint>(), width = q.ParseStruct<uint>();
+        if (rows > 1_000_000 || width > 1024) throw new HostException("l2.unexpected_shape", $"Invocation data claims {rows} rows of {width} columns.");
+        var items = new JsonArray();
+        for (int r = 0; r < rows; r++)
+        {
+            bool children = q.ParseStruct<uint>() == 1;
+            var cells = new JsonArray();
+            for (int c = 0; c < width; c++) cells.Add(q.ParseUnicodeString());
+            items.Add(new JsonObject { ["hasChildren"] = children, ["cells"] = cells });
+        }
+        int? stageColumn = null;
+        if (q.BytesRemaining >= 4) { int s = q.ParseStruct<int>(); stageColumn = s < 0 ? null : s; }
+        if (q.BytesRemaining != 0) throw new HostException("l2.unexpected_shape", $"Invocation data has {q.BytesRemaining} unexplained bytes.");
+        var count = session.TrySend(PixOpcode.PIX_OP_GET_SHADER_TRACE_INVOCATION_COUNT, null);
+        int? invocations = count.Result.Succeeded && count.ResponseBlob?.Length >= 4 ? BitConverter.ToInt32(count.ResponseBlob, 0) : null;
+        return new JsonObject { ["state"] = "ok", ["columns"] = cols, ["rows"] = items, ["stageNameColumn"] = stageColumn, ["traceInvocationCount"] = invocations };
+    }
+
+    /// <summary>The Immediates pane: PIX evaluates each expression at the current position (UTF-16 in, UTF-16 out).</summary>
+    private static JsonArray Evaluate(Session session, List<string> expressions)
+    {
+        var arr = new JsonArray();
+        foreach (var e in expressions)
+        {
+            var r = session.TrySend(PixOpcode.PIX_OP_GET_SHADER_DEBUG_IMMEDIATES, new BlobBuilder().AppendUnicodeString(e).ToBlob());
+            var p = new BlobParser(r.ResponseBlob ?? Array.Empty<byte>());
+            string text = p.BytesRemaining > 0 && p.ParseUnicodeString(out string s) ? s : null;
+            // 2610.28 answers E_NOT_SUPPORTED for every expression on capture traces (DXBC and DXIL, fixture and game).
+            var o = new JsonObject
+            {
+                ["expression"] = e,
+                ["state"] = r.Result.Succeeded ? "ok" : r.Result.ErrorCode == unchecked((int)0x80070032) ? "unsupported" : "failed",
+                ["text"] = text,
+            };
+            if (r.Result.Failed) { o["hresult"] = $"0x{r.Result.ErrorCode:X8}"; o["error"] = r.Result.ErrorCodeName; }
+            arr.Add(o);
+        }
+        return arr;
+    }
+
+    private static JsonObject BoundedArray(JsonArray all, int max) => new()
+    {
+        ["total"] = all.Count,
+        ["truncated"] = all.Count > max,
+        ["items"] = new JsonArray(all.Take(max).Select(v => v!.DeepClone()).ToArray()),
+    };
+
+    private static JsonObject Bounded(Dictionary<string, Var> leaves, int max)
+    {
+        var all = LeafJson(leaves);
+        var o = new JsonObject { ["total"] = all.Count, ["truncated"] = all.Count > max };
+        o["items"] = new JsonArray(all.Take(max).Select(v => v!.DeepClone()).ToArray());
+        return o;
+    }
+
+    /// <summary>Components whose value changes (or disappears) when one instruction is stepped back: what it had written.</summary>
+    private static JsonArray Undone(Dictionary<string, Var> before, Dictionary<string, Var> after)
+    {
+        var arr = new JsonArray();
+        foreach (var (name, v) in after.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+        {
+            if (before.TryGetValue(name, out var b) && b.Value == v.Value) continue;
+            var o = ValueJson(v);
+            o["before"] = b == null ? null : b.Value;
+            arr.Add(o);
+        }
+        return arr;
+    }
+
     // ---- trace creation ----
 
     private sealed record Inv(uint A, uint B, uint C);
@@ -346,12 +599,16 @@ internal static class ShaderDebug
     private static JsonArray LeafJson(Dictionary<string, Var> leaves) =>
         new(leaves.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => (JsonNode)ValueJson(kv.Value)).ToArray());
 
-    /// <summary>IL register values arrive as 32-bit hex; they are also given as uint/int/float bit reinterpretations.</summary>
+    /// <summary>
+    /// IL register values arrive as 32-bit hex for DXBC traces ("0x3f800000") and as "value (0xhex)" for DXIL
+    /// traces ("1.00000000 (0x3f800000)", "99 (0x63)"); the hex is also given as uint/int/float bit reinterpretations.
+    /// </summary>
     private static JsonObject ValueJson(Var v)
     {
         var o = new JsonObject { ["name"] = v.Name, ["type"] = v.Type, ["value"] = v.Value, ["pixNanOrInf"] = v.NanOrInf };
-        if (v.Value.StartsWith("0x", StringComparison.Ordinal)
-            && uint.TryParse(v.Value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint bits))
+        string hex = v.Value.StartsWith("0x", StringComparison.Ordinal) ? v.Value[2..]
+            : v.Value.EndsWith(')') && v.Value.LastIndexOf(" (0x", StringComparison.Ordinal) is int k and > 0 ? v.Value[(k + 4)..^1] : "";
+        if (hex.Length > 0 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint bits))
         {
             float f = BitConverter.UInt32BitsToSingle(bits);
             o["bits"] = new JsonObject

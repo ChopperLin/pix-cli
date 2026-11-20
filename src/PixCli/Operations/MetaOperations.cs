@@ -90,6 +90,9 @@ public static class OperationCatalog
         new GpuD3DStateOperation(),
         new GpuResourceStatesOperation(),
         new GpuShaderSymbolsOperation(),
+        new GpuShaderDisassemblyOperation(),
+        new GpuShaderDebuggerOperation(),
+        new GpuBufferFormatOperation(),
     };
 
     public static IOperation? Find(string name) =>

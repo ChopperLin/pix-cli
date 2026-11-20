@@ -87,24 +87,24 @@ internal static class ShaderSymbols
     }
 
     /// <summary>PIX_OP_GET_SHADER_REFS: shader id → (stage, Global ID count), the list PIX's Shader Sources view starts from.</summary>
-    private static Dictionary<ulong, (string Stage, int Uses, uint[] Gids)> ShaderRefs(Session session)
+    internal static Dictionary<ulong, (string Stage, int Uses, uint[] Gids, PixPipelineStage Raw)> ShaderRefs(Session session)
     {
         var req = session.Send(PixOpcode.PIX_OP_GET_SHADER_REFS, Array.Empty<byte>());
         var p = new BlobParser(req.ResponseBlob ?? Array.Empty<byte>());
         if (!p.ParseStruct<int>(out int n) || n < 0) throw new HostException("l2.unexpected_shape", "Shader reference list has no count.");
-        var map = new Dictionary<ulong, (string, int, uint[])>();
+        var map = new Dictionary<ulong, (string, int, uint[], PixPipelineStage)>();
         for (int i = 0; i < n; i++)
         {
             if (!p.ParseStruct<ulong>(out ulong id) || !p.ParseStruct<PixPipelineStage>(out var stage) || !p.ParseStruct<int>(out int m) || m < 0)
                 throw new HostException("l2.unexpected_shape", $"Shader reference {i} did not parse.");
             var gids = new GpuId[m];
             if (m > 0 && !p.ParseStructArray(gids)) throw new HostException("l2.unexpected_shape", $"Global IDs of shader reference {i} did not parse.");
-            map[id] = (ActiveResources.Name(stage.Type, "PIX_PIPELINE_STAGE_"), m, gids.Select(g => (uint)(int)g).ToArray());
+            map[id] = (ActiveResources.Name(stage.Type, "PIX_PIPELINE_STAGE_"), m, gids.Select(g => (uint)(int)g).ToArray(), stage);
         }
         return map;
     }
 
-    private static JsonObject Parse(byte[] chunk, Dictionary<ulong, (string Stage, int Uses, uint[] Gids)> refs)
+    private static JsonObject Parse(byte[] chunk, Dictionary<ulong, (string Stage, int Uses, uint[] Gids, PixPipelineStage Raw)> refs)
     {
         var p = new BlobParser(chunk);
         HostException Bad(string what) => new("l2.unexpected_shape", $"Shader PDB info ({chunk.Length} bytes) did not parse at the {what} (offset {p.Offset}).");
