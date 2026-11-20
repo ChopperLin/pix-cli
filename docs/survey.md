@@ -534,3 +534,87 @@ The game capture was not used for these rows.
   `PIX_GET_COUNTER_DATA_DESC` is a placeholder (`UINT foo`) and the C# API ships no result type for
   `GetCounterData`.
 
+## Batch D (2026-11-19): shader debugging, exceptions, stats
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080, driver 32.0.16.1742. Fixture `fixture-gpu.wpix`
+(329,090 bytes), fault variant `fixture-fault.wpix` (329,090 bytes, SHA-256 `2ee60bcf…`, see
+`fixtures/d3d12-fixture/README.md`), and one DLSSRR-OFF run. Probes: `tools/probes/pixapi-x-probe`
+(experimental PIX API) and the L2 host. Every run held `Global\pix-cli-pix-analysis`.
+
+- **Experimental PIX API (API-x).** `PixApiCsExt.experimental.dll` repeats every type of
+  `PixApiCsExt.dll` under the same names, so one project cannot reference both without aliases. The
+  probe references only the experimental one. `GetAnalysisExperimental` (IID `8F35278F-…`) →
+  `GenerateShaderDebuggingTrace(event, stage, PIX_SHADER_PARAMS)` takes 34–123 ms on the fixture.
+  - It returns one wave. The wave reports capabilities NONE, coordinates "CS invocation 0" (for
+    every thread), status STOPPED, exceptions NONE and IP 0. Its lane 0 is ACTIVE with the requested
+    params. The shader is id 7, `CSMain`, `cs_5_1`.
+  - The IL nodes are one node named "DXBC" (FXC disassembly, byte offsets per instruction).
+  - Wave and lane `GetVariables`, `GetInstructionPointerLocation`, `GetOffendingCodeLocations` and
+    the SOURCE and ISA nodes all raise E_NOTIMPL (0x80004001) for these DXBC shaders.
+  - In the fault variant the NaN and Inf threads also report exceptions NONE.
+  - The DLSSRR-OFF draw-347 pixel shader is DXBC too (container chunk `SHEX`), so the API-x path is
+    untested on DXIL.
+- **L2 capture debugger.** The GUI's `GpuTraceDebugEngineAdapter.StartSession` always sends
+  `GenerateShaderDxbcTraceRequest` (`PIX_OP_GET_DXBC_SHADER_TRACE`).
+  - Request blob: three qwords, `GpuId<<32 | PixPipelineStageType`, `a<<32 | b`, `c<<32`. For VS,
+    a/b are the vertex and instance id. For PS, a/b are x/y and c is the primitive id. For CS, a/b/c
+    are the dispatch thread id.
+  - Response: three length-prefixed byte arrays: trace, DXBC container, PDB. Sizes: fixture CS
+    164 / 14,708 / 13,824 bytes; game PS 181,812 / 13,464 / 0.
+  - The trace becomes the engine's current debug session, which `PIX_OP_GET_SHADER_DEBUG_*` reads and
+    moves. Blob layouts are those of `ShaderDebugEngineAdapter`.
+  - Positions name the next instruction. `INSTRUCTION_OFFSET` is the byte offset printed in the DXBC
+    disassembly (0xFC = 252). `SOURCE_LINE` is 1-based, and 0 when there is no PDB.
+  - `VARIABLES` (autos, "hex") returns one lane: a pre-order tree of name/type/location/child count,
+    then per-lane value text and a NaN/Inf flag. Components never written read `<unavailable>`.
+  - PIX's NaN/Inf flag reinterprets integer registers as floats, so `0xfffffffe` and `0xffffffff`
+    masks are flagged.
+  - `CAN_STEP` returns (forward, back). `STEP` (0 = IL, StepIn) advances one instruction. Stepping
+    ends at the last instruction (`ret`); PIX never steps past it.
+  - Fixture CS thread 5: `imul` writes r0.x = 0xa, then `store_structured`, then end. That is two
+    steps; `GET_SHADER_TRACE_STATS`' `NumTraceSteps` read 3, and the struct's shader type read 0.
+  - PS (128,128): r0 = (1,1,1,1) sampled, o0 = (1, 0.5, 0.25, 1), uv = 0.50390625. HLSL autos show
+    `<PSMain return value>` and `input.uv`.
+  - VS vertex 1: o0 = (0, 0.5, 0.5, 1), o1 = (0.5, 0).
+  - The trace's invocation count is 1, and its invocation table has one row (Invocation, Stage).
+  - An uncovered pixel (5,5) or thread 100 of a 64-thread dispatch gets
+    `E_PIX_SHADER_DEBUG_NO_INVOCATION_RECORDS` (0x8ABC0048), with no error text.
+  - `PIX_OP_GET_SHADER_DISASSEMBLY` (GPU ISA) answers E_NOT_SUPPORTED on this plugin.
+    `MAP_INSTRUCTION_OFFSET_TO_IL_DISASM_LINE` returns -1.
+  - DLSSRR-OFF draw 347 PS (251,5), with no PDB:
+    - Costs: open 4.7 s, analysis 13 s, trace 5.5 s, then 3,165 steps in 52.8 s (≈17 ms per step,
+      including the per-step variables). 105 s end to end, including the 3.3 GB copy.
+    - Output: o0 = (0x3ca77f70, 0x3ab8b26f, 0x3cbdaa7f, 0x393b4493) = UNORM16 (1340, 92, 1517, 12).
+      That is the pixel history's after-value `000C05ED005C053C` for that texel.
+    - Without a PDB, HLSL autos are empty and `CALLSTACK` fails (E_FAIL). pix-cli reports
+      `missing_pdb` instead.
+- **Exceptions (G4.4).** `ShaderExceptionLogRequest` and `HaltOnExceptionsRequest` are not in
+  2610.28's UI or Core. The opcodes `PIX_OP_GET_SHADER_EXCEPTION_LOG` (1189) and
+  `PIX_OP_DEVICE_HALT_ON_EXCEPTIONS` (1192) remain in the enum.
+  - 1189 with no blob answers E_NOT_SUPPORTED (0x80070032). 1192 was not sent, because it changes
+    device behaviour.
+  - What the GUI offers is the debugger's Run to NaN/Inf: `GET_SHADER_DEBUG_GO` (forward=1,
+    toNanInf=1) after `RESET`. If `CAN_STEP` still allows forward, PIX stopped; one StepBackIn (3)
+    gives the producing instruction.
+  - Fault variant: thread 7 stops at 0x140 after `sqrt` (offset 300, line 52) with r0.y = 0x7FFFFFFF.
+    Thread 9 stops after `div` (offset 420, line 56) with r0.x = 0x7F800000. The GPU's
+    `FixtureComputeOut` holds exactly these values at [7] and [9] (`gpu.resource`).
+  - The other 62 threads run to the end. All 64 invocations took 3.5 s in one session.
+  - A first variant (`div r0.x, r0.x, r0.x` with r0.x = 0) gave 0x3F800000 (1.0) on both the GPU and
+    PIX's emulation. Run to NaN/Inf still stopped right after that `div`.
+- **Stats (G4.5).**
+  - **Pipeline statistics.** The "D3D: Pipeline Statistics" group (id 4 in that session) has 11
+    counters: CS/DS/GS/HS/PS/VS Invocations, Clipper Primitives In/Out, GS Primitives, IA Primitives,
+    IA Vertices. `CollectCounters` over them takes 14–24 ms and works without the
+    performance-logging permission.
+  - **Values.** Draw GID 6: VS 3, IA vertices 3, IA primitives 1, clipper 1/1, PS 8,192. The render
+    target after the draw has 8,192 non-clear pixels (4,096 orange, 4,096 navy). Dispatch GID 2:
+    CS 64.
+  - **Vendor counters.** The six "NVIDIA: Shader: Instruction Execution (by Shader Type)" counters
+    all read 0 at the draw. That is not interpretable, so it is not shipped.
+  - **Live profiling.** `IPixShaderProfilingLive::IsSupported` returns false with "The GPU plugin
+    for the analysis adapter does not support live shader profiling".
+- **Cost.** L2 shader calls on the fixture do 3.4–3.7 s of host work: headless start 1.2 s, open
+  0.5–0.9 s, analysis 1.2–1.7 s, then the requests in milliseconds. Some runs took a further
+  ~12 s between the response and process exit, as did `gpu.mesh` in the same period; this was not
+  investigated.

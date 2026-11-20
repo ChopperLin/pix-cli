@@ -70,3 +70,19 @@ D32_FLOAT, `FixtureCheckerTex` 64×64 R8G8B8A8_UNORM, `FixtureTriangleVB` (3 × 
 | Rasterizer / depth | cull none, depth LESS, write all |
 
 Unorm rounding may differ by 1 from exact arithmetic (observed 25 for 0.1×255 = 25.5); compare with ±1.
+
+## Fault variant (NaN / Inf, shader exceptions)
+
+`fixture-fault.hlsl` differs from `fixture.hlsl` only in `CSMain`: with `zero = multiplier - 2`
+(0 at run time), thread 7 stores `asuint(sqrt(zero - 1))` and thread 9 stores `asuint(1 / zero)`.
+The app compiles `fixture.hlsl` from its own directory at start-up, so no rebuild is needed: copy
+the built `Release` directory, replace its `fixture.hlsl` with `fixture-fault.hlsl` (same name),
+and capture as above into `.local/fixtures/fixture-fault.wpix` (or point `PIX_CLI_FAULT_FIXTURE`
+at the capture). Hold the `Global\pix-cli-pix-analysis` mutex while capturing when other replays
+may run.
+
+| Fact | Expected |
+|---|---|
+| `FixtureComputeOut[7]` / `[9]` after Dispatch | 0x7FFFFFFF (NaN) / 0x7F800000 (+Inf) on the RTX 5080; every other i: i × 2 |
+| Source lines (1-based) | `sqrt` line 52, `1 / zero` line 56 |
+| Everything else | as the main fixture (same frame, 34 events, 11 Global IDs) |

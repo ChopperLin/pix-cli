@@ -41,6 +41,9 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.warnings` | PIX L2 | PIX warnings per group (static/dynamic analysis, sdk-layers = debug layer messages, warnings-analysis, ...) with instance tables |
 | `gpu.mesh` | PIX L2 | mesh at a draw: VS input (topology, buffers, positions, indices) and VS output vertices |
 | `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw: layout and decoded vertices |
+| `gpu.shader-debug` | PIX L2 | shader debugger for one pixel / vertex / compute thread: steps to completion (bounded, paged) with instruction offset, source line and changed registers, final IL registers, HLSL variables, call stack; trace/DXBC/PDB written to the run directory |
+| `gpu.shader-exceptions` | PIX L2 | NaN/Inf results per invocation (PIX's Run to NaN/Inf) for many pixels / vertices / threads in one replay: producing instruction, source line and values |
+| `gpu.shader-stats` | PIX API | invocation counts at a draw/dispatch (D3D pipeline statistics) and live shader profiling where the GPU plugin supports it |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
