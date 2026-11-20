@@ -23,6 +23,8 @@ internal static class GpuPixtool
 
         public string? WorkspaceRoot { get; init; }
         public JsonObject? Provenance { get; init; }
+        /// <summary>Provenance key of the capture copy ("captureCopy"; a second capture's side gets its own, e.g. "captureCopyB").</summary>
+        public string CopyProvenanceKey { get; init; } = "captureCopy";
 
         private string? copyPath;
         private CaptureCache.Lease? lease;
@@ -41,7 +43,7 @@ internal static class GpuPixtool
             var sw = System.Diagnostics.Stopwatch.StartNew();
             lease = CaptureCache.Acquire(WorkspaceRoot, Capture.Path, Capture.Sha256, Capture.Bytes, Timeout);
             if (Provenance != null)
-                Provenance["captureCopy"] = new JsonObject { ["path"] = lease.CopyPath, ["origin"] = lease.Origin, ["leaseWaitMs"] = lease.WaitMs, ["ms"] = sw.ElapsedMilliseconds };
+                Provenance[CopyProvenanceKey] = new JsonObject { ["path"] = lease.CopyPath, ["origin"] = lease.Origin, ["leaseWaitMs"] = lease.WaitMs, ["ms"] = sw.ElapsedMilliseconds };
             return lease.CopyPath;
         }
 
@@ -55,7 +57,7 @@ internal static class GpuPixtool
             if (lease != null)
             {
                 lease.Dispose();
-                if (Provenance?["captureCopy"] is JsonObject cc) cc["afterRun"] = lease.AfterRun;
+                if (Provenance?[CopyProvenanceKey] is JsonObject cc) cc["afterRun"] = lease.AfterRun;
                 lease = null;
                 Capture.VerifyUnchanged();
                 return;
@@ -98,6 +100,7 @@ internal static class GpuPixtool
             Timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
             WorkspaceRoot = context.Workspace.Root,
             Provenance = context.Provenance,
+            CopyProvenanceKey = provenanceKey == "capture" ? "captureCopy" : "captureCopy" + provenanceKey["capture".Length..],
         };
     }
 
@@ -124,6 +127,8 @@ internal sealed class GpuEventsOperation : IOperation
             new ParameterSpec("queue-name", "string", false, "pixtool source only: queue whose event list to read. Default: pixtool's default queue."),
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
             new ParameterSpec("parent", "int", false, "Only direct children of this event index (-1 for roots)."),
+            new ParameterSpec("subtree", "int", false, "Only this event and its descendants (event order, root first); combines with the other filters."),
+            new ParameterSpec("subtree-depth", "int", false, "With --subtree: descendants at most this many levels below the root (0 = the root only). Default: all."),
             new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items (have a Global ID); false: only the others."),
             new ParameterSpec("counters", "list", false, "Comma-separated counter name patterns ('*' wildcard). Needs counter permissions."),
             new ParameterSpec("counter-groups", "list", false, "Comma-separated counter group patterns, e.g. D3D*."),
@@ -241,6 +246,27 @@ internal sealed class GpuEventsOperation : IOperation
     private static JsonNode Respond(OperationContext context, Page page, IReadOnlyList<GpuEvent> all, JsonNode? queueNode)
     {
         IEnumerable<GpuEvent> filtered = all;
+        JsonObject? subtree = null;
+        if (context.Args.Get("subtree") is { } st)
+        {
+            if (!int.TryParse(st, NumberStyles.None, CultureInfo.InvariantCulture, out int root))
+                throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--subtree must be an event index, got '{st}'.");
+            if (root >= all.Count)
+                throw new PixCliException(ErrorCodes.EventNotFound, $"No event with index {root} (the queue has {all.Count} events).",
+                    PixCliException.RecoveryAction("list_events", "Run gpu.events --parent -1 for the roots."));
+            int? maxDepth = context.Args.Get("subtree-depth") != null ? context.GetInt("subtree-depth", 0, 0, 10_000) : null;
+            var members = Subtree(all, root, maxDepth);
+            filtered = members;
+            subtree = new JsonObject
+            {
+                ["root"] = all[root].ToJson(includePath: true),
+                ["depthLimit"] = maxDepth,
+                ["events"] = members.Count,
+                ["workItems"] = members.Count(e => e.GlobalId != null),
+            };
+        }
+        else if (context.Args.Get("subtree-depth") != null)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--subtree-depth needs --subtree.");
         if (context.Args.Get("name-contains") is { } nc)
             filtered = filtered.Where(e => e.Name.Contains(nc, StringComparison.OrdinalIgnoreCase));
         if (context.Args.Get("parent") is { } ps)
@@ -257,11 +283,33 @@ internal sealed class GpuEventsOperation : IOperation
         var list = filtered.ToList();
 
         var result = page.Apply(list, e => e.ToJson(includePath: context.Detail), "events");
+        if (subtree != null)
+        {
+            subtree["note"] = "total counts the subtree events that pass the other filters; subtree.events counts all of them.";
+            result["subtree"] = subtree;
+        }
         result["queue"] = queueNode;
         result["eventCountAll"] = all.Count;
         result["counterColumns"] = all.Count > 0 ? all[0].Counters.Count : 0;
         result["keyNote"] = "Event identity is queue + index + name; globalId exists only for GPU work items. Use index or globalId with gpu.event, globalId with gpu.export-target.";
         return result;
+    }
+
+    /// <summary>The root and its descendants in event order (parents precede children), optionally depth-bounded relative to the root.</summary>
+    internal static List<GpuEvent> Subtree(IReadOnlyList<GpuEvent> all, int root, int? maxDepth)
+    {
+        var inside = new bool[all.Count];
+        inside[root] = true;
+        var list = new List<GpuEvent> { all[root] };
+        int rootDepth = all[root].Depth;
+        for (int i = root + 1; i < all.Count; i++)
+        {
+            int p = all[i].Parent;
+            if (p < 0 || !inside[p]) continue;
+            inside[i] = true;
+            if (maxDepth == null || all[i].Depth - rootDepth <= maxDepth.Value) list.Add(all[i]);
+        }
+        return list;
     }
 }
 

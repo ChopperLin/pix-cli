@@ -245,10 +245,20 @@ internal sealed class GpuCpuTimelineOperation : IOperation
     }
 
     /// <summary>Host answer cached per capture hash, code fingerprint and PIX profile (static data, no replay).</summary>
-    private static JsonObject Load(OperationContext context, GpuPixtool.Run run)
-    {
-        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-l2-cpu-timeline", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
+    private static string CachePath(OperationContext context, GpuPixtool.Run run) =>
+        Path.Combine(context.Workspace.Root, "cache", "gpu-l2-cpu-timeline", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
             run.Install.Admission!.Profile, "cpu-timeline.json");
+
+    /// <summary>The cached host answer, or null when this workspace has none (starts no PIX process).</summary>
+    internal static JsonObject? TryLoadCached(OperationContext context, GpuPixtool.Run run)
+    {
+        string cachePath = CachePath(context, run);
+        return File.Exists(cachePath) ? JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject() : null;
+    }
+
+    internal static JsonObject Load(OperationContext context, GpuPixtool.Run run)
+    {
+        string cachePath = CachePath(context, run);
         if (File.Exists(cachePath))
         {
             context.Provenance["cache"] = "hit";

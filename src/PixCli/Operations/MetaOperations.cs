@@ -118,6 +118,8 @@ public static class OperationCatalog
         new GpuAccessedResourcesOperation(),
         new GpuFenceEdgesOperation(),
         new GpuIndirectArgsOperation(),
+        new GpuBufferCompareOperation(),
+        new GpuMatchOperation(),
         new DumpSummaryOperation(),
         new DumpDredOperation(),
         new DumpQueuesOperation(),

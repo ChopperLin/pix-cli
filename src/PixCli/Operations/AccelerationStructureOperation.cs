@@ -27,6 +27,8 @@ internal sealed class GpuAccelerationStructureOperation : IOperation
             new ParameterSpec("resource-name", "string", false, "Exact debug name of that buffer; must identify exactly one resource."),
             new ParameterSpec("before", "bool", false, "true: the acceleration structure before the work item (PIX's Before toggle).", "false"),
             new ParameterSpec("max-instances", "int", false, "Instances listed; totals are always exact.", "256"),
+            new ParameterSpec("max-bottom-level", "int", false, "Bottom-level acceleration structures (bottomLevel.items) listed, from --bottom-level-cursor; bottomLevel.total is always exact.", "32"),
+            new ParameterSpec("bottom-level-cursor", "int", false, "First bottomLevel item listed (bottomLevel.nextCursor of a previous call).", "0"),
             new ParameterSpec("max-geometries", "int", false, "Geometries listed per BLAS.", "64"),
             new ParameterSpec("max-vertices", "int", false, "Vertices decoded per geometry (indices: 3x).", "64"),
             GpuApi.QueueId,
@@ -44,6 +46,8 @@ internal sealed class GpuAccelerationStructureOperation : IOperation
             ? (bool.TryParse(b, out bool bv) ? bv : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--before must be true or false, got '{b}'."))
             : false;
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
+        int maxBlas = context.GetInt("max-bottom-level", 32, 0, 1_000_000);
+        int blasCursor = context.GetInt("bottom-level-cursor", 0, 0, int.MaxValue);
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var ev = DrawTarget.Resolve(context, run, out uint gid);
@@ -71,7 +75,7 @@ internal sealed class GpuAccelerationStructureOperation : IOperation
             ["resource"] = data["resource"]?.DeepClone(),
             ["type"] = data["type"]?.DeepClone(),
             ["instances"] = data["instances"]?.DeepClone(),
-            ["bottomLevel"] = data["bottomLevel"]?.DeepClone(),
+            ["bottomLevel"] = PageBottomLevel(data["bottomLevel"] as JsonObject, blasCursor, maxBlas),
             ["clusters"] = data["clusters"]?.DeepClone(),
             ["clusteredBottomLevel"] = data["clusteredBottomLevel"]?.DeepClone(),
             ["opacityMicromapArrays"] = data["opacityMicromapArrays"]?.DeepClone(),
@@ -79,7 +83,32 @@ internal sealed class GpuAccelerationStructureOperation : IOperation
             ["boundAccelerationStructures"] = data["boundAccelerationStructures"]?.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
             ["note"] = "PIX's acceleration structure view, verbatim: instance transforms are row-major 3x4; blasIndex indexes bottomLevel.items; sizeInVideoMemory is PIX's. "
-                + "Vertices and indices are decoded from PIX's geometry data blob (written under the run directory). engineResourceId is PIX's internal id, valid only within one analysis.",
+                + "Vertices and indices are decoded from PIX's geometry data blob (written under the run directory). engineResourceId is PIX's internal id, valid only within one analysis. "
+                + "bottomLevel is paged (--bottom-level-cursor / --max-bottom-level); every BLAS's geometry data blob is written regardless.",
+        };
+    }
+
+    /// <summary>
+    /// Pages PIX's bottom-level list like the instance list: total stays exact, items keep their
+    /// PIX index (instances' blasIndex refers to it), the next page starts at nextCursor.
+    /// </summary>
+    internal static JsonObject? PageBottomLevel(JsonObject? bottomLevel, int cursor, int max)
+    {
+        if (bottomLevel == null) return null;
+        var items = bottomLevel["items"] as JsonArray ?? new JsonArray();
+        long total = bottomLevel["total"]?.GetValue<long>() ?? items.Count;
+        if (total != items.Count)
+            throw new PixCliException(ErrorCodes.L2UnexpectedShape, $"PIX's bottom-level list reports total {total} but holds {items.Count} items.");
+        var slice = items.Skip(cursor).Take(max).Select(i => i!.DeepClone()).ToArray();
+        int next = Math.Min(cursor, items.Count) + slice.Length;
+        return new JsonObject
+        {
+            ["total"] = total,
+            ["returned"] = slice.Length,
+            ["cursor"] = cursor,
+            ["nextCursor"] = next < items.Count ? next : null,
+            ["truncated"] = next < items.Count,
+            ["items"] = new JsonArray(slice),
         };
     }
 }

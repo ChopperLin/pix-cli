@@ -357,13 +357,21 @@ internal sealed class GpuStateOperation : IOperation
             throw new PixCliException(ErrorCodes.EventNameMismatch, $"Event {ev.Index} is '{ev.Name}', not '{expected}'.");
 
         // The host re-resolves the event in its own document and verifies the name (rule 5).
-        var state = GpuApi.Request(context, run, "program-state", new JsonObject
+        JsonObject state;
+        try
         {
-            ["op"] = "gpu.program-state",
-            ["queueId"] = queue["id"]!.GetValue<uint>(),
-            ["index"] = ev.Index,
-            ["expectName"] = ev.Name,
-        });
+            state = GpuApi.Request(context, run, "program-state", new JsonObject
+            {
+                ["op"] = "gpu.program-state",
+                ["queueId"] = queue["id"]!.GetValue<uint>(),
+                ["index"] = ev.Index,
+                ["expectName"] = ev.Name,
+            });
+        }
+        catch (PixCliException ex) when (ex.Code == ErrorCodes.StateUnavailable && StateRecovery(ev, queue) is { } recovery)
+        {
+            throw new PixCliException(ex.Code, ex.Message, recovery, ex.Details, ex);
+        }
 
         var result = new JsonObject
         {
@@ -376,8 +384,40 @@ internal sealed class GpuStateOperation : IOperation
         if (sections.Contains("root-signature")) result["rootSignature"] = state["rootSignature"]?.DeepClone();
         if (sections.Contains("shaders")) result["shaders"] = state["shaders"]?.DeepClone();
         if (sections.Contains("views")) result["resourceViews"] = state["resourceViews"]?.DeepClone();
-        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects.";
+        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects. "
+            + "Heap sampler MinLOD / MaxLOD come from the PIX API's GetSamplerDesc; PIX's descriptor-heap view can show other values for the same sampler (gpu.descriptor-heaps crossCheck lists both).";
         return result;
+    }
+
+    /// <summary>
+    /// Where the facts gpu.state cannot give live for programs the generic pipeline view does not
+    /// cover (U19): DispatchRays → shader tables and bindings; DispatchGraph → the work-graph atom.
+    /// </summary>
+    internal static JsonObject? StateRecovery(GpuEvent ev, JsonObject queue)
+    {
+        string call = GpuMarkerWorkOperation.CallName(ev.Name);
+        string? gid = ev.GlobalId?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        if (gid == null) return null;
+        return call switch
+        {
+            "DispatchRays" => new JsonObject
+            {
+                ["action"] = "use_raytracing_atoms",
+                ["detail"] = $"PIX's generic pipeline view has no state for a DispatchRays. Run `gpu.shader-tables --global-id {gid}` (ray generation / miss / hit group records, local root arguments; no replay) "
+                    + $"and `gpu.bindings --global-id {gid}` (global root signature bindings); `gpu.acceleration-structure --global-id {gid}` for the TLAS.",
+                ["operations"] = new JsonArray("gpu.shader-tables", "gpu.bindings", "gpu.acceleration-structure"),
+                ["queueId"] = queue["id"]?.DeepClone(),
+                ["globalId"] = ev.GlobalId,
+            },
+            "DispatchGraph" => new JsonObject
+            {
+                ["action"] = "use_work_graph_atom",
+                ["detail"] = $"Run `gpu.work-graph --global-id {gid}` for the work graph program, its global root signature and nodes.",
+                ["operations"] = new JsonArray("gpu.work-graph"),
+                ["globalId"] = ev.GlobalId,
+            },
+            _ => null,
+        };
     }
 }
 

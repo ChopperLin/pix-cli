@@ -95,6 +95,10 @@ internal static class DescriptorHeapBindings
                 }
                 catch (Exception ex) when (ex is COMException or InvalidCastException) { resource = new JsonObject { ["error"] = ex.GetType().Name + ": " + ex.Message }; }
             }
+            // Sampler description as the PIX API reports it, so the CLI can set it beside PIX's descriptor-heap view (U16).
+            JsonNode? samplerDesc = null;
+            if (viewObj is IPixSampler sampler && viewObj is not IPixStaticSampler)
+                samplerDesc = ProgramState.Section(() => StructJson.From(PixApiExtensionsGpuCaptureResources.GetSamplerDesc(sampler)));
             if (viewObj is not IPixResourceView view) continue;
             var list = PixApiExtensionsGpuCaptureResources.GetResourceBindings(view);
             uint m = list.GetCount();
@@ -110,6 +114,7 @@ internal static class DescriptorHeapBindings
                     ["resource"] = resource?.DeepClone(),
                     ["bindingType"] = bt.ToString(),
                 };
+                if (samplerDesc != null) o["samplerDesc"] = samplerDesc.DeepClone();
                 object? heapObj = null;
                 string? noHeap = null;
                 if (b is IPixRootParameterResourceBinding rp)

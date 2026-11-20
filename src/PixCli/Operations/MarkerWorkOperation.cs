@@ -54,6 +54,7 @@ internal sealed class GpuMarkerWorkOperation : IOperation
             new ParameterSpec("outermost", "bool", false, "List mode: drop a marker when an ancestor also passes the filters.", "false"),
             new ParameterSpec("barrier-entries", "bool", false, $"With --index: read each barrier call's parameters and count barrier entries by type (at most {MaxBarrierCalls} calls).", "false"),
             new ParameterSpec("max-work-items", "int", false, "With --index: GPU work items listed (in event order; totals are exact).", "200"),
+            new ParameterSpec("cpu-timeline", "bool", false, "With --index: also scan PIX's CPU Timeline event names (gpu.cpu-timeline, L2 static, cached) for vendor extension calls. Frame-wide: CPU events are not scoped to the marker.", "false"),
             GpuApi.QueueId,
             Page.CursorParameter,
             Page.LimitParameter,
@@ -64,16 +65,34 @@ internal sealed class GpuMarkerWorkOperation : IOperation
     private sealed class Counts
     {
         public readonly long[] ByCategory = new long[Categories.Length];
-        public long Other, Events, WorkItems, NonWorkEvents;
+        public long Other, Events, WorkItems, NonWorkEvents, NonWorkCalls, VendorExtensionCalls;
         public long? FirstGid, LastGid;
         public readonly Dictionary<string, long> OtherNames = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, long> NonWorkCallNames = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, long> VendorNames = new(StringComparer.Ordinal);
 
         public long ShaderWork => Categories.Select((c, i) => c.Shader ? ByCategory[i] : 0).Sum();
 
         public void AddSelf(GpuEvent e)
         {
             Events++;
-            if (e.GlobalId is not long gid) { NonWorkEvents++; return; }
+            string call = CallName(e.Name);
+            if (IsVendorExtensionCall(call))
+            {
+                VendorExtensionCalls++;
+                VendorNames[call] = VendorNames.GetValueOrDefault(call) + 1;
+            }
+            if (e.GlobalId is not long gid)
+            {
+                NonWorkEvents++;
+                // A leaf without a Global ID is a recorded call that is not GPU work (state setting, Reset, Close, ...).
+                if (e.ChildCount == 0)
+                {
+                    NonWorkCalls++;
+                    NonWorkCallNames[call] = NonWorkCallNames.GetValueOrDefault(call) + 1;
+                }
+                return;
+            }
             WorkItems++;
             FirstGid = FirstGid == null ? gid : Math.Min(FirstGid.Value, gid);
             LastGid = LastGid == null ? gid : Math.Max(LastGid.Value, gid);
@@ -90,9 +109,22 @@ internal sealed class GpuMarkerWorkOperation : IOperation
         {
             for (int i = 0; i < ByCategory.Length; i++) ByCategory[i] += c.ByCategory[i];
             Other += c.Other; Events += c.Events; WorkItems += c.WorkItems; NonWorkEvents += c.NonWorkEvents;
+            NonWorkCalls += c.NonWorkCalls; VendorExtensionCalls += c.VendorExtensionCalls;
+            foreach (var (k, v) in c.NonWorkCallNames) NonWorkCallNames[k] = NonWorkCallNames.GetValueOrDefault(k) + v;
+            foreach (var (k, v) in c.VendorNames) VendorNames[k] = VendorNames.GetValueOrDefault(k) + v;
             if (c.FirstGid != null) FirstGid = FirstGid == null ? c.FirstGid : Math.Min(FirstGid.Value, c.FirstGid.Value);
             if (c.LastGid != null) LastGid = LastGid == null ? c.LastGid : Math.Max(LastGid.Value, c.LastGid.Value);
             foreach (var (k, v) in c.OtherNames) OtherNames[k] = OtherNames.GetValueOrDefault(k) + v;
+        }
+
+        /// <summary>Exact facts about the range as flags: no_gpu_work (no Global ID inside), no_shader_work (work items, none a draw / dispatch / rays / mesh / ExecuteIndirect / graph).</summary>
+        public JsonArray Flags()
+        {
+            var f = new JsonArray();
+            if (WorkItems == 0) f.Add("no_gpu_work");
+            else if (ShaderWork == 0) f.Add("no_shader_work");
+            if (VendorExtensionCalls > 0) f.Add("vendor_extension_calls_recorded");
+            return f;
         }
 
         public JsonObject ToJson()
@@ -106,7 +138,13 @@ internal sealed class GpuMarkerWorkOperation : IOperation
                 ["gpuWorkItems"] = WorkItems,
                 ["shaderWorkItems"] = ShaderWork,
                 ["nonShaderWorkItems"] = WorkItems - ShaderWork,
+                ["hasDrawOrDispatch"] = ShaderWork > 0,
+                ["flags"] = Flags(),
                 ["eventsWithoutGlobalId"] = NonWorkEvents,
+                ["recordedNonWorkCalls"] = NonWorkCalls,
+                ["recordedNonWorkCallNames"] = Named(NonWorkCallNames, 20),
+                ["vendorExtensionCallsRecorded"] = VendorExtensionCalls,
+                ["vendorExtensionCallNames"] = Named(VendorNames, 20),
                 ["globalIdRange"] = FirstGid == null ? null : new JsonObject { ["first"] = FirstGid, ["last"] = LastGid },
                 ["workItemsByKind"] = cat,
                 ["otherWorkItemNames"] = new JsonArray(OtherNames.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal)
@@ -114,6 +152,28 @@ internal sealed class GpuMarkerWorkOperation : IOperation
             };
         }
     }
+
+    private static JsonArray Named(Dictionary<string, long> names, int max) =>
+        new(names.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key, StringComparer.Ordinal).Take(max)
+            .Select(kv => (JsonNode)new JsonObject { ["name"] = kv.Key, ["count"] = kv.Value }).ToArray());
+
+    /// <summary>Call-name prefixes of vendor driver-extension entry points (NVAPI, NGX, AMD AGS, Intel extensions).</summary>
+    internal static readonly string[] VendorExtensionPrefixes = { "NvAPI", "NVAPI", "NvApi", "NGX", "Ngx", "NVSDK_NGX", "agsDriverExtensions", "AGS", "AmdExt", "AmdDxExt", "INTC", "IntelExt" };
+
+    internal static bool IsVendorExtensionCall(string callName) =>
+        VendorExtensionPrefixes.Any(p => callName.StartsWith(p, StringComparison.Ordinal));
+
+    /// <summary>PIX's display prefix for markers not written in the pix3.h (WinPixEventRuntime) format.</summary>
+    internal const string LegacyMarkerPrefix = "<deprecated - use pix3.h instead>";
+
+    internal static JsonObject MarkerName(string name) => name.StartsWith(LegacyMarkerPrefix, StringComparison.Ordinal)
+        ? new JsonObject
+        {
+            ["text"] = name[LegacyMarkerPrefix.Length..].Trim(),
+            ["pixPrefix"] = LegacyMarkerPrefix,
+            ["encoding"] = "not pix3.h: PIX shows this prefix for markers that were not written in the pix3.h (WinPixEventRuntime) format",
+        }
+        : new JsonObject { ["text"] = name, ["pixPrefix"] = null, ["encoding"] = "no PIX prefix" };
 
     internal static string CallName(string eventName)
     {
@@ -125,6 +185,10 @@ internal sealed class GpuMarkerWorkOperation : IOperation
     {
         GpuApi.Label(context);
         context.Provenance["source"] = "wrapper over pix-api (gpu.events, gpu.event ApiCallData)";
+        bool cpuTimeline = context.Args.Get("cpu-timeline") is { } ct
+            && (bool.TryParse(ct, out bool ctb) ? ctb : throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--cpu-timeline must be true or false."));
+        if (cpuTimeline && context.Args.Get("index") == null)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--cpu-timeline needs --index (one marker).");
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var (queue, events) = GpuApi.LoadEvents(context, run, GpuApi.ParseQueueId(context));
 
@@ -154,6 +218,7 @@ internal sealed class GpuMarkerWorkOperation : IOperation
             {
                 ["queue"] = queue.DeepClone(),
                 ["marker"] = ev.ToJson(includePath: true),
+                ["markerName"] = MarkerName(ev.Name),
                 ["work"] = c.ToJson(),
                 ["fact"] = Fact(ev, c),
                 ["workItems"] = new JsonObject
@@ -170,6 +235,7 @@ internal sealed class GpuMarkerWorkOperation : IOperation
             };
             if (bool.TryParse(context.Args.Get("barrier-entries") ?? "false", out bool be) && be)
                 o["barrierEntries"] = BarrierEntries(context, run, queue, subtree);
+            if (cpuTimeline) o["cpuTimelineExtensionCalls"] = CpuTimelineExtensionCalls(context, run);
             return o;
         }
 
@@ -188,6 +254,7 @@ internal sealed class GpuMarkerWorkOperation : IOperation
         var result = page.Apply(list, i => new JsonObject
         {
             ["marker"] = events[i].ToJson(includePath: true),
+            ["markerName"] = MarkerName(events[i].Name),
             ["work"] = counts[i].ToJson(),
             ["fact"] = Fact(events[i], counts[i]),
         }, "markers");
@@ -199,7 +266,31 @@ internal sealed class GpuMarkerWorkOperation : IOperation
     }
 
     private const string Note = "Counts are of API calls PIX recorded in this queue's event list (GPU work items have a Global ID). PIX replays exactly these calls: "
-        + "work a library or driver performed without recording a call here has no event, and replay does not re-run it. Shader work = draw, dispatch, dispatchRays, dispatchMesh, executeIndirect, dispatchGraph.";
+        + "work a library or driver performed without recording a call here has no event, and replay does not re-run it. Shader work = draw, dispatch, dispatchRays, dispatchMesh, executeIndirect, dispatchGraph. "
+        + "flags no_gpu_work / no_shader_work are facts about the recorded calls, not a verdict; vendorExtensionCallsRecorded counts events whose call name starts with a vendor extension prefix (NvAPI, NGX, AGS, ...): 0 means PIX recorded none, not that none was made.";
+
+    /// <summary>Vendor extension call names among PIX's CPU Timeline events (static L2 answer, cached per capture).</summary>
+    private static JsonObject CpuTimelineExtensionCalls(OperationContext context, GpuPixtool.Run run)
+    {
+        var data = GpuCpuTimelineOperation.Load(context, run);
+        var names = new Dictionary<string, long>(StringComparer.Ordinal);
+        long total = 0;
+        foreach (var c in data["eventContexts"]!.AsArray().Select(c => c!.AsObject()).Where(c => c["type"]!.GetValue<string>() == "cpu"))
+            foreach (var n in c["columns"]?["1"]?["values"]?.AsArray() ?? new JsonArray())
+            {
+                total++;
+                string call = CallName(n?.GetValue<string>() ?? "");
+                if (IsVendorExtensionCall(call)) names[call] = names.GetValueOrDefault(call) + 1;
+            }
+        return new JsonObject
+        {
+            ["source"] = "pix-l2 gpu.cpu-timeline (CPU Timeline context, static, no replay)",
+            ["cpuEventsScanned"] = total,
+            ["vendorExtensionCalls"] = names.Values.Sum(),
+            ["names"] = Named(names, 50),
+            ["scope"] = "frame-wide: PIX's CPU events are not placed inside GPU markers",
+        };
+    }
 
     private static IEnumerable<int> Ancestors(IReadOnlyList<GpuEvent> events, int i)
     {
