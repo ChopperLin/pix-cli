@@ -102,7 +102,7 @@ public class BatchORegistryTests
     [InlineData("gpu.shader-analysis", "S1")]
     public void OperationIsDescribedWithItsRow(string op, string row)
     {
-        var (text, exit) = Program.Run(new[] { "describe", op });
+        var (text, exit) = PixRun.Run(new[] { "describe", op });
         Assert.Equal(Program.ExitOk, exit);
         Assert.Contains(row, text);
     }
@@ -110,7 +110,7 @@ public class BatchORegistryTests
     [Fact]
     public void ExportDdsRequiresOut()
     {
-        var (text, exit) = Program.Run(new[] { "gpu.export-dds", "--capture", "C:\\none.wpix", "--global-id", "1", "--api-object-id", "1" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.export-dds", "--capture", "C:\\none.wpix", "--global-id", "1", "--api-object-id", "1" });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Contains("usage.invalid_argument", text);
     }
@@ -124,7 +124,7 @@ public class BatchOFixtureTests
 {
     private static JsonNode Data(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }

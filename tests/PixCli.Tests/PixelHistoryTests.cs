@@ -16,7 +16,7 @@ public class PixelHistoryFixtureTests
 
     private static (JsonNode Root, int Exit) Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         return (JsonNode.Parse(text)!, exit);
     }
 

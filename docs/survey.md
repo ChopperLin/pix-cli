@@ -1637,3 +1637,97 @@ beyond what `queues` prints (shape unknown: no queue in the fixture). The PIX AP
 `IPixPostmortemQueueInfo::GetHardwareStatus`) and is the next tier once a rich fixture shows DxDmp
 lacks them. DxDmp's queues, events, waves, page-faults, gpu-state and shader JSON is passed through
 unchanged until a fixture shows its shape.
+
+
+## Batch S (2026-11-20): driver faults as inconclusive tests; power-state A/B (stopped by the user)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 617.42 (32.0.16.1742), fixtures
+`fixture-gpu`, `fixture-rt`.
+
+### Test outcome for GPU driver faults
+
+xUnit 2.9 has no dynamic skip, so the test assembly runs on `GpuFaultAwareTestFramework`
+(`tests/PixCli.Tests/GpuFaultInconclusive.cs`): the stock xUnit runners, except that every test
+case gets its own ledger and message bus (the mechanism Xunit.SkippableFact uses per test case).
+Every pix-cli call of a test goes through `PixRun.Run`, which records the envelope and the call's
+UTC window. A failed test becomes **skipped** with reason `inconclusive: GPU driver fault: ...`
+only when one of its own pix-cli results carries `gpu.driver_errors_during_run` (warning) or
+`replay.gpu_reset` (error) with `gpuDriverEvents.state = present` and at least one event inside
+that call's window (3 s slack; pix-cli queries 2 s around the PIX process). The reason names the
+operation, code, provider, event id and time; the result output holds the evidence JSON, the
+original failure message and stack. A failure without such evidence stays failed, evidence outside
+the window does not count, nothing is retried, and a passing test with evidence stays passed.
+`PerfTestSupport.DataWithoutGpuDriverErrors` keeps refusing to compare values from a run with
+driver errors; that refusal is now reported as inconclusive. The summary counts them as Skipped.
+
+Product fixes found while doing this (all hit during the A/B below):
+
+- `ApiHostRunner` put one `gpuDriverEvents` node under both `details.invocation` and `details`; the
+  second parent threw `InvalidOperationException`, so **every** evidenced host failure surfaced as
+  `internal.error` ("The node already has a parent") instead of `replay.gpu_reset` (11 runs).
+- Mid-fault the NVIDIA GPU plugin fails to initialise inside StartAnalysis, so a valid counter is
+  `counter.not_found` ("No GPU counter named 'CTAs Completed'", 4 runs) and occupancy is
+  `feature.unsupported_by_adapter` (3 runs); a PIX call can fail with `api.call_failed`
+  0x887A0006 (DXGI_ERROR_DEVICE_HUNG). With driver events in the run window these, too, are now
+  `replay.gpu_reset` (PIX's own error kept in `details.hostError`); without events the host code
+  stands.
+- Failure envelopes now keep the warnings gathered before the failure (`gpu.driver_errors_during_run`
+  was dropped when a later step threw, e.g. `counter.not_collected`).
+
+### `--power-state <id>` on replay atoms
+
+Every atom that takes `--analysis-flags` (all API-host analyses except `gpu.power-states`, which
+keeps `--set-power-state`) takes `--power-state <id>`: the host calls
+`IPixGpuCaptureAnalysis::SetPowerState(id)` right after `StartAnalysis` (official PIX API;
+effectful, session only), reports it as `provenance.apiHost.analysisPowerState` (id, HRESULT) and
+`provenance.powerState`, and fails the request (`replay.power_state_failed`, or
+`replay.device_removed` for a DXGI removal HRESULT) instead of running at a state the caller did
+not ask for. The default is unchanged (PIX's start state, id 0). Limits: the SDK has no way to set
+a power state before `StartAnalysis`, so StartAnalysis's own initial playback (and the GPU plugin
+initialisation inside it) always runs at id 0; pixtool has no power-state option, so
+`gpu.recapture` (pixtool `recapture-region`) and L2-host atoms could not be put under id 1.
+Manipulation check (nvidia-smi, 100 ms, 2 occupancy runs each): graphics clock under id 0 dipped to
+2,287 MHz, under id 1 it stayed at 2,632–2,707 MHz (memory 15,001 MHz and P0 in both).
+
+### A/B: power state 0 vs 1 (incomplete: stopped by the user)
+
+Method (`tools/probes/power-state-ab/run-ab.ps1`, `analyze-ab.ps1`): three API-host replays that
+had faulted before, `gpu.counter-values` on `fixture-gpu` and on `fixture-rt` (six counters incl.
+NVIDIA `CTAs Completed`) and `gpu.occupancy` (collect) on `fixture-rt`; condition ps0 = no option
+(PIX's start state 0, Stable Power State), ps1 = `--power-state 1` (Default State). One pix-cli
+process per run, sequential under the analysis lock, the two conditions shuffled inside each pair,
+2 s pause. Each event-log entry is attributed to the run whose [start, next start) holds it: System
+`nvlddmkm` (153), `Display` 4101, Application `LiveKernelEvent` P1 141 (WER logs each twice;
+counted once per Report Id) and `Application Error` 1000 for WinPixEngineHost. A run is
+"faulted" with at least one such entry. Block 1 (12:58–13:16 UTC) ran 40 rounds; block 2
+(seed 777, from 13:18 UTC) was **stopped by the user after 6 rounds** (repeated black screens:
+the driver resets are visible to the user, who did not agree to them). The run in flight at the
+stop (block 2, round 7) logged 4 nvlddmkm 153 at 13:21:01.9 and is unrecorded.
+
+| Operation | ps0 faulted runs | ps1 faulted runs | nvlddmkm 153 ps0 / ps1 | LKE 141 ps0 / ps1 | failed runs ps0 / ps1 | Fisher p |
+|---|---|---|---|---|---|---|
+| counter-values fixture-gpu | 2/46 | 10/46 | 13 / 51 | 1 / 4 | 2 / 9 | 0.027 |
+| counter-values fixture-rt | 5/46 | 5/46 | 27 / 25 | 2 / 4 | 2 / 5 | 1.0 |
+| occupancy fixture-rt | 6/46 | 1/46 | 28 / 7 | 4 / 2 | 4 / 0 | 0.11 |
+| all | 13/138 (9.4%) | 16/138 (11.6%) | 68 / 83 | 7 / 10 | 8 / 14 | 0.70 |
+
+No `Display` 4101 and no WinPixEngineHost crash (no Application Error 1000, no new CrashDumps
+file) in any run; no wrong counter value at the fixture oracle (PS 8,192 / CS 64) in an ok run;
+no PIX process was ever left behind. WER wrote **no new** `WinPixEngineHost-*.dxdmp` during
+the batch (the only one remains `WinPixEngineHost-2026-11-20-07-18-48.dxdmp`); the TDRs left
+`LiveKernelReports\WATCHDOG` reports instead. Whole session (12:55 UTC on, incl. the clock check
+and the in-flight run): 163 nvlddmkm 153 events, 18 distinct LiveKernelEvent 141 reports.
+
+Phase: in every faulted run the first driver event came 2.6–4.3 s after the call started, while a
+clean run takes 1.2–2.1 s in total and StartAnalysis 0.7–1.5 s, i.e. the GPU hung within about the
+first 2 s (Windows' TDR delay) of the run. 8 faulted runs show StartAnalysis itself lasting
+2.9–8.4 s (in 2 of them, both ps1, `SetPowerState(1)` then returned DXGI_ERROR_DEVICE_HUNG) and 7
+more lost the GPU plugin, which initialises inside StartAnalysis: those 15 of 29 faults happened
+**before** id 1 could be applied.
+
+Verdict: inconclusive, leaning no. Pooled, the fault rate under id 1 is not lower (16/138 vs
+13/138, p = 0.70); the two significant-looking per-operation differences point in opposite
+directions (counters on fixture-gpu worse under id 1, occupancy better) and do not survive a
+three-way correction. The A/B also cannot test the hypothesis for the dominant fault phase,
+because StartAnalysis always replays at id 0 and most faults fall in or right after it. No
+default was changed.

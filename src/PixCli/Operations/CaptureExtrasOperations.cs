@@ -222,7 +222,7 @@ internal sealed class GpuExportDdsOperation : IOperation
             new ParameterSpec("out", "path", true, "New .dds file. Must not exist (or --overwrite true); its directory must exist."),
             new ParameterSpec("overwrite", "bool", false, "Replace an existing --out.", "false"),
             GpuApi.QueueId,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

@@ -23,7 +23,7 @@ internal sealed class GpuCounterValuesOperation : IOperation
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
             Page.CursorParameter,
             Page.LimitParameter,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

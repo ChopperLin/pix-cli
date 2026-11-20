@@ -27,7 +27,7 @@ internal sealed class GpuOccupancyOperation : IOperation
             new ParameterSpec("max-points", "int", false, "Points listed inline per series (all points are in pointsCsv).", "100"),
             Page.CursorParameter,
             Page.LimitParameter,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

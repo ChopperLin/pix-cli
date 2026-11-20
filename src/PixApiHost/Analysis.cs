@@ -147,6 +147,7 @@ internal sealed class AnalysisSession : IDisposable
                 s.Report["startAnalysisMs"] = sw.ElapsedMilliseconds;
                 s.Report["notifications"] = s.Sink.ToJson();
             }
+            ApplyPowerState(s, request);
             return s;
         }
         catch (COMException ex)
@@ -159,6 +160,40 @@ internal sealed class AnalysisSession : IDisposable
                         : "replay.failed";
             throw new HostException(code, $"Analysis did not start (0x{ex.HResult:X8}): {ex.Message}", s.Report);
         }
+    }
+
+    /// <summary>The power state a request applied (one request per host process), reported in the response.</summary>
+    public static JsonObject? AppliedPowerState { get; private set; }
+
+    /// <summary>
+    /// request.powerState: IPixGpuCaptureAnalysis::SetPowerState right after StartAnalysis, for this
+    /// session only (effectful: the driver power state while the session replays). StartAnalysis's
+    /// own initial playback has already run at PIX_POWER_STATE_ID_DEFAULT (0). A failed set fails the
+    /// request: work never silently runs at a state the caller did not ask for.
+    /// </summary>
+    private static void ApplyPowerState(AnalysisSession s, JsonObject request)
+    {
+        if (request["powerState"] is not JsonNode node) return;
+        uint id = node.GetValue<uint>();
+        try
+        {
+            s.Analysis.SetPowerState(id);
+        }
+        catch (COMException ex)
+        {
+            s.Report["powerState"] = new JsonObject { ["id"] = id, ["hresult"] = $"0x{ex.HResult:X8}", ["message"] = ex.Message };
+            s.Dispose();
+            // Observed (Batch S): 0x887A0006 DXGI_ERROR_DEVICE_HUNG when a driver fault hit StartAnalysis's playback.
+            string code = (uint)ex.HResult is 0x887A0005 or 0x887A0006 or 0x887A0007 ? "replay.device_removed" : "replay.power_state_failed";
+            throw new HostException(code, $"SetPowerState({id}) failed (0x{ex.HResult:X8}): {ex.Message}", s.Report);
+        }
+        AppliedPowerState = new JsonObject
+        {
+            ["id"] = id,
+            ["hresult"] = "0x00000000",
+            ["call"] = "IPixGpuCaptureAnalysis::SetPowerState after StartAnalysis (session only; StartAnalysis's initial playback ran at id 0)",
+        };
+        s.Report["powerState"] = AppliedPowerState.DeepClone();
     }
 
     public void Dispose()

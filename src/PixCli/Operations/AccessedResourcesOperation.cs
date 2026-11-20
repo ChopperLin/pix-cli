@@ -21,7 +21,7 @@ internal sealed class GpuAccessedResourcesOperation : IOperation
             GpuPixtool.Capture, GlobalIdTarget.GlobalId, GlobalIdTarget.ExpectName,
             new ParameterSpec("only-dynamic", "bool", false, "Only views with a dynamic-heap (bindless) binding.", "false"),
             Page.CursorParameter, Page.LimitParameter,
-            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.AdapterId, GpuPixtool.Timeout,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState, GpuReplayCheckOperation.AdapterId, GpuPixtool.Timeout,
         },
         new[] { "G2.10" });
 

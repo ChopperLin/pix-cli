@@ -138,7 +138,7 @@ public class ProgramTests
 {
     private static (JsonNode Json, int Exit) Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         return (JsonNode.Parse(text)!, exit);
     }
 
@@ -202,7 +202,7 @@ public class DoctorTests
         if (install.Admission == null) return;
 
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, exit) = Program.Run(new[] { "doctor", "--workspace", ws });
+        var (text, exit) = PixRun.Run(new[] { "doctor", "--workspace", ws });
         var json = JsonNode.Parse(text)!;
         Assert.Equal(Program.ExitOk, exit);
         Assert.True(json["data"]!["healthy"]!.GetValue<bool>(), text);

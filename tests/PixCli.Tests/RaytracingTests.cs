@@ -84,7 +84,7 @@ public class RaytracingFixtureTests
 
     private static JsonNode Data(string source, params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         var root = JsonNode.Parse(text)!;
         Assert.Equal(source, root["provenance"]!["source"]!.GetValue<string>());
@@ -217,7 +217,7 @@ public class RaytracingFixtureTests
         Assert.Equal("not_requested", p["nodes"]!["state"]!.GetValue<string>());
 
         // A DispatchRays is not a work graph: explicit state, not an empty node list.
-        var (text, exit) = Program.Run(new[] { "gpu.work-graph", "--capture", capture, "--workspace", ws, "--global-id", "6", "--nodes", "false" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.work-graph", "--capture", capture, "--workspace", ws, "--global-id", "6", "--nodes", "false" });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal("state.not_work_graph", JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }

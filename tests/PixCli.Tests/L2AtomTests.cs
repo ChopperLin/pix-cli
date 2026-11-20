@@ -16,7 +16,7 @@ public class L2AtomFixtureTests
 
     private static JsonNode Data(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         var root = JsonNode.Parse(text)!;
         Assert.Equal("pix-l2", root["provenance"]!["source"]!.GetValue<string>());
@@ -94,7 +94,7 @@ public class L2AtomFixtureTests
         if (capture == null) return;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // Observed on an RTX 5080: E_NOTIMPL. Another adapter may implement it; either way the state is explicit.
-        var (text, exit) = Program.Run(new[] { "gpu.warnings", "--capture", capture, "--workspace", ws, "--group", "driver-reported" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.warnings", "--capture", capture, "--workspace", ws, "--group", "driver-reported" });
         if (exit == Program.ExitOk) return;
         Assert.Equal(ErrorCodes.FeatureUnsupportedByAdapter, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
@@ -125,7 +125,7 @@ public class L2AtomFixtureTests
         string? capture = Ready();
         if (capture == null) return;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, exit) = Program.Run(new[] { "gpu.shader-output", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "Dispatch" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.shader-output", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "Dispatch" });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal(ErrorCodes.EventNameMismatch, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }

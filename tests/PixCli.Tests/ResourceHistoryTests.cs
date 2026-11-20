@@ -18,7 +18,7 @@ public class ResourceHistoryFixtureTests
 
     private static JsonNode History(string capture, string ws, params string[] extra)
     {
-        var (text, exit) = Program.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws }.Concat(extra).ToArray());
+        var (text, exit) = PixRun.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws }.Concat(extra).ToArray());
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -96,7 +96,7 @@ public class ResourceHistoryFixtureTests
         string? capture = Ready();
         if (capture == null) return;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, exit) = Program.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws, "--api-object-id", "999999" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws, "--api-object-id", "999999" });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Contains("resource.not_found", text);
     }

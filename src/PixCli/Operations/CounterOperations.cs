@@ -22,7 +22,7 @@ internal sealed class GpuCountersOperation : IOperation
             new ParameterSpec("descriptions", "bool", false, "Include counter descriptions.", "true"),
             Page.CursorParameter,
             Page.LimitParameter,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

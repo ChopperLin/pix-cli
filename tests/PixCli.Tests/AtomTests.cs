@@ -189,7 +189,7 @@ public class FixtureOracleTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         var json = JsonNode.Parse(text)!;
         Assert.True(exit == Program.ExitOk, text);
         return json["data"]!;
@@ -235,7 +235,7 @@ public class FixtureOracleTests
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string sha = CaptureFile.Identify(legacy).Sha256;
 
-        var (text, _) = Program.Run(new[] { "gpu.events", "--capture", legacy, "--workspace", ws });
+        var (text, _) = PixRun.Run(new[] { "gpu.events", "--capture", legacy, "--workspace", ws });
         Assert.Equal(ErrorCodes.CaptureNeedsMigration, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
 
         string upgraded = Path.Combine(ws, "upgraded.wpix");

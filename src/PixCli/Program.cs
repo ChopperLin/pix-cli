@@ -29,6 +29,7 @@ public static class Program
         string operationName = "capabilities";
         bool pretty = false;
         var provenance = new JsonObject();
+        var warnings = new JsonArray();
         Envelope envelope;
         int exitCode;
 
@@ -41,6 +42,7 @@ public static class Program
             var operation = OperationCatalog.Find(operationName) ?? throw OperationCatalog.Unknown(operationName);
             var context = new OperationContext { Args = parsed };
             provenance = context.Provenance;
+            warnings = context.Warnings;
             provenance["cli"] = typeof(Program).Assembly.GetName().Version?.ToString();
             provenance["source"] = operation.Spec.SourceTier;
 
@@ -54,7 +56,8 @@ public static class Program
         }
         catch (PixCliException ex)
         {
-            envelope = Envelope.Failure(operationName, ex, provenance);
+            // Warnings gathered before the failure (e.g. gpu.driver_errors_during_run) stay in the result.
+            envelope = Envelope.Failure(operationName, ex, provenance, warnings);
             exitCode = ex.Code.StartsWith("usage.", StringComparison.Ordinal) ? ExitUsage : ExitOperationFailed;
         }
         catch (Exception ex)

@@ -27,7 +27,7 @@ internal sealed class GpuShaderOperation : IOperation
             new ParameterSpec("stage", "string", false, "Only this stage: vertex, pixel, compute, geometry, hull, domain, mesh, amplification, ..."),
             new ParameterSpec("code", "list", false, "Comma-separated subset of source, il, isa.", "source,il,isa"),
             new ParameterSpec("replay", "bool", false, "Start an analysis (replay) first; without it PIX 2610.28 returns no shader code.", "true"),
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuApi.QueueId,
             GpuPixtool.Timeout,

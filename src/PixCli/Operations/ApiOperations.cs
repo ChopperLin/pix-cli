@@ -396,7 +396,7 @@ internal sealed class GpuReplayCheckOperation : IOperation
         "gpu.replay-check",
         "Can this machine replay the capture? Starts one PIX analysis and reports PIX's incompatibility verdict, capture vs analysis device and driver, adapters and timings.",
         "atom", "launchesProcesses", GpuApi.Source,
-        new[] { GpuPixtool.Capture, Flags, AdapterId, GpuPixtool.Timeout },
+        new[] { GpuPixtool.Capture, Flags, PowerState, AdapterId, GpuPixtool.Timeout },
         new[] { "G0.8 (replay environment)" });
 
     public static JsonObject AnalysisRequest(OperationContext context, string op)
@@ -406,8 +406,22 @@ internal sealed class GpuReplayCheckOperation : IOperation
         if (flags.Count > 0) request["flags"] = new JsonArray(flags.Select(f => (JsonNode)JsonValue.Create(f)!).ToArray());
         if (context.Args.Get("adapter-id") is { } a)
             request["adapterId"] = ulong.TryParse(a, out ulong id) ? id : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--adapter-id must be an integer, got '{a}'.");
+        if (context.Args.Get("power-state") is { } p)
+        {
+            request["powerState"] = uint.TryParse(p, out uint ps) ? ps : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--power-state must be a non-negative integer, got '{p}'.");
+            context.Provenance["powerState"] = new JsonObject
+            {
+                ["requested"] = ps,
+                ["call"] = "IPixGpuCaptureAnalysis::SetPowerState right after StartAnalysis (official PIX API); StartAnalysis's own initial playback runs at the default id 0",
+                ["effects"] = "GPU power state of this analysis session only",
+                ["confirmation"] = "provenance.apiHost.analysisPowerState (PIX's HRESULT)",
+            };
+        }
         return request;
     }
+
+    public static readonly ParameterSpec PowerState = new("power-state", "int", false,
+        "Apply this playback power-state id (gpu.power-states) with SetPowerState right after StartAnalysis, before the operation's own replay work; effectful, this analysis session only. Default: PIX's start state, id 0 (Stable Power State).");
 
     /// <summary>Capture-time device and driver (static), for side-by-side reporting with the analysis machine.</summary>
     public static JsonObject CaptureEnvironment(OperationContext context, GpuPixtool.Run run)
@@ -474,7 +488,7 @@ internal sealed class GpuTimingOperation : IOperation
             new ParameterSpec("has-global-id", "bool", false, "true: only GPU work items."),
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
             new ParameterSpec("additional-data-sources", "bool", false, "Also collect PIX's pre-determined timing-pass data sources (occupancy, high-frequency counters); reported as hasOccupancyData / hasHighFrequencyCounterData (read them with gpu.occupancy / gpu.high-frequency-counters --source timing-pass).", "false"),
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             Page.CursorParameter,
             Page.LimitParameter,

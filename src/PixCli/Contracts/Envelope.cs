@@ -23,6 +23,7 @@ public static class ErrorCodes
     public const string CaptureNeedsMigration = "capture.needs_migration";
     public const string ReplayDeviceRemoved = "replay.device_removed";
     public const string ReplayGpuReset = "replay.gpu_reset";
+    public const string ReplayPowerStateFailed = "replay.power_state_failed";
     public const string CounterNotCollected = "counter.not_collected";
     public const string ReplayIncompatibleDevice = "replay.incompatible_device";
     public const string ReplayFailed = "replay.failed";
@@ -112,12 +113,13 @@ public sealed class Envelope
     public static Envelope Success(string operation, JsonNode? data, JsonObject provenance, JsonArray? warnings = null) =>
         new() { Operation = operation, Ok = true, Data = data, Provenance = provenance, Warnings = warnings ?? new JsonArray() };
 
-    public static Envelope Failure(string operation, PixCliException ex, JsonObject provenance) =>
+    public static Envelope Failure(string operation, PixCliException ex, JsonObject provenance, JsonArray? warnings = null) =>
         new()
         {
             Operation = operation,
             Ok = false,
             Provenance = provenance,
+            Warnings = warnings ?? new JsonArray(),
             Error = new JsonObject
             {
                 ["code"] = ex.Code,

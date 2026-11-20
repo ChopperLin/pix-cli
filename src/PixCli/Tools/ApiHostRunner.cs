@@ -98,6 +98,7 @@ public sealed class ApiHostRunner
             throw new PixCliException(ErrorCodes.ApiHostFailed, $"Unexpected host response schema '{response["schema"]}'.", null, details);
         invocation["hostKind"] = kind.Name;
         invocation[kind.IdentityKey] = response[kind.IdentityKey]?.DeepClone();
+        if (response["analysisPowerState"] is JsonObject power) invocation["analysisPowerState"] = power.DeepClone();
         // GPU driver error events during the host run (evidence only; see GpuDriverEvents).
         var driverEvents = GpuDriverEvents.Query(result.StartedUtc, result.EndedUtc);
         if (GpuDriverEvents.Any(driverEvents)) invocation["gpuDriverEvents"] = driverEvents;
@@ -108,13 +109,7 @@ public sealed class ApiHostRunner
         details["hostError"] = error.DeepClone();
         string code = error["code"]?.GetValue<string>() ?? "";
         string message = error["message"]?.GetValue<string>() ?? $"{kind.Name} request failed.";
-        if (GpuDriverEvents.Any(driverEvents) && code is "replay.device_removed" or "replay.failed" or "replay.failed_or_incompatible" or "perf.collection_failed" or "l2.request_failed")
-        {
-            details["gpuDriverEvents"] = driverEvents;
-            throw new PixCliException(ErrorCodes.ReplayGpuReset,
-                $"The GPU driver logged {driverEvents["total"]} error event(s) during the {kind.Name} run, which failed with {code}: {message}",
-                PixCliException.RecoveryAction("inspect_gpu_driver_events", "details.gpuDriverEvents lists the driver's events in the run window; details.hostError is PIX's own failure."), details);
-        }
+        if (GpuReset(kind, code, message, details, driverEvents) is { } reset) throw reset;
         throw code switch
         {
             "capture.needs_migration" => new PixCliException(ErrorCodes.CaptureNeedsMigration, message,
@@ -129,6 +124,8 @@ public sealed class ApiHostRunner
             "replay.device_removed" => new PixCliException(ErrorCodes.ReplayDeviceRemoved, message,
                 PixCliException.RecoveryAction("replay_on_matching_gpu", "Run gpu.replay-check; replay on the capture's GPU/driver."), details),
             "replay.failed" => new PixCliException(ErrorCodes.ReplayFailed, message, null, details),
+            "replay.power_state_failed" => new PixCliException(ErrorCodes.ReplayPowerStateFailed, message,
+                PixCliException.RecoveryAction("list_power_states", "Run gpu.power-states --capture <path> for the ids PIX offers on this adapter."), details),
             "adapter.not_found" => new PixCliException(ErrorCodes.UsageInvalidArgument, message,
                 PixCliException.RecoveryAction("list_adapters", "Run gpu.replay-check to list adapter ids."), details),
             "replay.busy" => new PixCliException(ErrorCodes.ReplayBusy, message,
@@ -177,6 +174,32 @@ public sealed class ApiHostRunner
                 PixCliException.RecoveryAction("pass_api_object_id", "Pass --api-object-id of one of the listed acceleration structures."), details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
+    }
+
+    /// <summary>
+    /// Host failure codes that a GPU driver fault produced in observed runs: replay / collection
+    /// failures, and (Batch S) the NVIDIA GPU plugin lost mid-fault, which made a valid counter name
+    /// counter.not_found and occupancy feature.unsupported_by_adapter. With driver error events in
+    /// the run window they become replay.gpu_reset (PIX's own error stays in details.hostError);
+    /// without such events the host's code stands.
+    /// </summary>
+    private static readonly HashSet<string> FaultSensitiveCodes = new(StringComparer.Ordinal)
+    {
+        "replay.device_removed", "replay.failed", "replay.failed_or_incompatible", "perf.collection_failed", "l2.request_failed",
+        "counter.not_found", "feature.unsupported_by_adapter",
+    };
+
+    internal static PixCliException? GpuReset(HostKind kind, string code, string message, JsonObject details, JsonObject driverEvents)
+    {
+        // api.call_failed counts only with a DXGI device-removal HRESULT (observed: 0x887A0006 from a PIX call).
+        bool removal = code == "api.call_failed" && details["hostError"]?["details"]?["hresult"]?.GetValue<string>() is "0x887A0005" or "0x887A0006" or "0x887A0007";
+        if (!GpuDriverEvents.Any(driverEvents) || !(FaultSensitiveCodes.Contains(code) || removal)) return null;
+        // A copy: the same node already sits in details.invocation (a second parent threw
+        // InvalidOperationException, which turned every evidenced host failure into internal.error).
+        details["gpuDriverEvents"] = driverEvents.DeepClone();
+        return new PixCliException(ErrorCodes.ReplayGpuReset,
+            $"The GPU driver logged {driverEvents["total"]} error event(s) during the {kind.Name} run, which failed with {code}: {message}",
+            PixCliException.RecoveryAction("inspect_gpu_driver_events", "details.gpuDriverEvents lists the driver's events in the run window; details.hostError is PIX's own failure."), details);
     }
 
     private static string FormatExit(int? code) => code is int c ? (c < 0 ? $"0x{(uint)c:X8}" : c.ToString()) : "none";

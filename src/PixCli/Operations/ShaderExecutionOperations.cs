@@ -363,7 +363,7 @@ internal sealed class GpuShaderStatsOperation : IOperation
             DrawTarget.ExpectName,
             new ParameterSpec("profile", "bool", false, "Run live shader profiling when the adapter supports it.", "true"),
             new ParameterSpec("max-instructions", "int", false, "Profiled instructions listed per shader; counts are exact.", "256"),
-            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.AdapterId, GpuApi.QueueId, GpuPixtool.Timeout,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState, GpuReplayCheckOperation.AdapterId, GpuApi.QueueId, GpuPixtool.Timeout,
         },
         new[] { "G4.5" });
 

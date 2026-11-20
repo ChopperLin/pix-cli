@@ -29,7 +29,7 @@ internal sealed class GpuResourceOperation : IOperation
             new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] to decode (max 64)."),
             new ParameterSpec("png", "bool", false, "Also write a PNG: 8-bit RGBA/BGRA and BC1-BC5/BC7 as stored; other decodable formats with the recorded default display mapping (see gpu.texture-render).", "false"),
             GpuApi.QueueId,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

@@ -77,7 +77,7 @@ public class PixtoolAtomTests
 
     private static (JsonNode Json, int Exit) Invoke(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         return (JsonNode.Parse(text)!, exit);
     }
 
