@@ -88,7 +88,14 @@ public sealed partial class PixtoolRunner
     public Invocation RunChecked(string label, PixtoolCommandLine command, TimeSpan timeout)
     {
         var inv = Run(label, command, timeout);
-        if (inv.Process.ExitCode == 0 && inv.Process.LeftoverProcessCount == 0) return inv;
+        EnsureSucceeded(inv);
+        return inv;
+    }
+
+    /// <summary>Throws the mapped failure (see <see cref="RunChecked"/>) unless pixtool exited 0 with no leftover processes.</summary>
+    public static void EnsureSucceeded(Invocation inv)
+    {
+        if (inv.Process.ExitCode == 0 && inv.Process.LeftoverProcessCount == 0) return;
 
         string output = SafeRead(inv.Process.StdoutPath) + "\n" + SafeRead(inv.Process.StderrPath);
         var details = new JsonObject

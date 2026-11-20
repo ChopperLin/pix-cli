@@ -414,3 +414,58 @@ through PIX's own document path, start analysis and issue a GUI-only engine requ
 - Every pixtool chain that opens a capture now takes the same machine-wide analysis lock as the
   two hosts: with only the hosts gated, a pixtool replay in a parallel test still overlapped a
   PIX API analysis and the counter catalog came back as 3,235.
+
+## pixtool G0.4–G0.7 (2026-11-19)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), d3d12 fixture (`fixture-gpu.wpix`, 329,090 bytes,
+SHA-256 `d4a4bc9d…`), RTX 5080, driver 32.0.16.1742. Every run left no `WinPixEngineHost` behind.
+The game capture was not used for these rows.
+
+- **`run-debug-layer` (G0.4, `gpu.debug-layer`).** pixtool's help says it "doesn't generate any
+  output, although it does validate that playback succeeds". It sends `PIX_OP_GET_TITLE_WARNINGS`
+  and exits 0 (~2 s). It prints no messages to stdout or the log. The log records one entry,
+  `Replay: device has been removed. (0x-7785fff9 …)`: pixtool prints HRESULTs as signed hex, and
+  this one is 0x887A0007 (DXGI_ERROR_DEVICE_RESET). Commands chained after it (`save-event-list`,
+  `save-screenshot`) still succeed. The plain replay of the same capture logs no device removal.
+  The atom reports pixtool's verdict (`passed`), `deviceRemovedLogged: true` and the entry as
+  written. It does not explain the entry; that is the Skill's job. The PIX API route is closed:
+  `StartAnalysis` with `PIX_ANALYSIS_ENABLE_DEBUG_LAYER` throws `NotImplementedException`.
+  `WinPixEngineHost.exe` contains the D3D12 message ID strings, so the messages exist in the
+  engine. Reading them is G1.5, which pixtool does not cover.
+- **`recapture-region` (G0.5, `gpu.recapture`).** `--start=2 --end=8` (inclusive) wrote a
+  266,745-byte GFXA/GFXB/GFXC capture in 0.7 s of engine time. Repeated runs give the same size
+  but a different SHA-256. The log shows `Beginning recapture` / `Forcing device removal` /
+  `Completed recapture`. PIX removes the device on purpose here (0x887A0005, twice).
+  - The new capture has 72 events and 11 Global IDs, renumbered from 1. Its GPU work items are
+    Dispatch, ResourceBarrier, ClearRTV, ClearDSV, DrawInstanced, ResourceBarrier,
+    CopyResource, plus four Signals PIX adds. The `ComputePass` begin marker is gone (only its
+    `EndEvent` is kept), and `PresentCopy` stays open to the end.
+  - An unknown Global ID (`--end=99`) fails with `recapture-region failed for an unknown reason
+    (error code: 0x8abc0023)` and exit code 99999. pix-cli resolves the range against
+    `save-event-list` in the same chain, so it reports `event.not_found` with `maxGlobalId: 11`.
+  - pixtool writes to a partial file next to `--out`, and pix-cli moves it into place only after
+    the result is confirmed to be a GPU capture.
+- **`export-to-cpp` (G0.6, `gpu.export-cpp`).** It opens the capture without starting an
+  analysis (~0.4 s). Output: 44 files, 557,907 bytes, a `PixCapturePlayer` CMake project
+  (`CMakeLists.txt`, `Main.cpp`, `CommandLists_000.cpp`, d3dx12 headers, `resources.bin`). It
+  contains no absolute paths, so the staging directory can be moved to `--out`. pix-cli never
+  passes `--use-winpixeventruntime` / `--use-agilitySdk`, because they accept third-party licenses.
+  The project was not compiled.
+- **`perform-single-playback --time-cpu` (G0.7, `gpu.replay-cpu-timing`).**
+  - **Where the CSV goes.** pixtool's help says the CSV lands in "the Current Working Directory".
+    That is the working directory of the playback engine, not pixtool's. Reading the engine
+    process memory (its PEB) shows that `WinPixEngineHost.exe GpuPlayback com:…` starts in the
+    PIX install directory (`C:\Program Files\Microsoft PIX\2610.28\`). Standard users can only
+    read that directory (`BUILTIN\Users:(RX)`). So without elevation no CSV is written anywhere,
+    pixtool exits 0, and the log shows only `Finished handling PIX_OP_PERFORM_SINGLE_PLAYBACK in
+    0ms`. pix-cli reports this as `replay.cpu_timing_not_written`.
+  - **Workaround.** With a user-writable copy of the same install, passed as `--pix-dir` (it is
+    admitted because it is the same exact build), the engine starts in that copy and writes
+    `<capture stem>_<yyyy-MM-dd_HH-mm-ss>_MethodTimes.csv`. pix-cli moves the file into the run
+    directory.
+  - **CSV format.** `MethodID,Time 0..Time N-1,Min,Max,Mean,Median`, one row per D3D12 method ID.
+    The fixture has 27 rows, from `ID3D12GraphicsCommandList_Close` to
+    `RecreateD3D12Resources`, including `ID3D12SharingContract_Present`. Values are in ms
+    (`--measure-cycles` gives cycles: Close 39,431 vs 0.0105 ms).
+  - **Options.** `--loop --loop-count=3` adds `Time 0..2`. `--time-cpu="true"` is rejected
+    (`Unexpected option`).
