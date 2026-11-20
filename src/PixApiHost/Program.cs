@@ -70,6 +70,7 @@ internal static class Program
             response["ok"] = false;
             response["error"] = new JsonObject { ["code"] = "host.internal", ["message"] = ex.ToString() };
         }
+        if (AnalysisSession.AppliedPowerState is { } power) response["analysisPowerState"] = power.DeepClone();
         response["elapsedMs"] = sw.ElapsedMilliseconds;
 
         string tmp = responsePath + ".tmp";

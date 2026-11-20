@@ -23,7 +23,7 @@ internal static class PerfTestSupport
 
     public static (JsonNode Root, int Exit) Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         return (JsonNode.Parse(text)!, exit);
     }
 
@@ -36,8 +36,10 @@ internal static class PerfTestSupport
 
     /// <summary>
     /// Like <see cref="Data"/>, but a GPU driver error logged during the run (warning
-    /// gpu.driver_errors_during_run) fails with that evidence: one PIX API counter read during an
-    /// nvlddmkm 153 burst returned ok with CS Invocations 0 at the fixture's Dispatch.
+    /// gpu.driver_errors_during_run) stops the test before values are compared: one PIX API counter
+    /// read during an nvlddmkm 153 burst returned ok with CS Invocations 0 at the fixture's Dispatch.
+    /// The failure carries that warning's events, so <see cref="GpuFaultAwareTestFramework"/> reports
+    /// it as "inconclusive: GPU driver fault" (skipped), not as failed.
     /// </summary>
     public static JsonNode DataWithoutGpuDriverErrors(params string[] args)
     {

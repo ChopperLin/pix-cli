@@ -27,7 +27,7 @@ internal sealed partial class GpuIndirectArgsOperation : IOperation
         {
             GpuPixtool.Capture, GlobalIdTarget.GlobalId, GlobalIdTarget.ExpectName,
             new ParameterSpec("max-commands", "int", false, $"Commands decoded (from the first); counts are exact. Max {MaxCommands}.", "256"),
-            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.AdapterId, GpuPixtool.Timeout,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState, GpuReplayCheckOperation.AdapterId, GpuPixtool.Timeout,
         },
         new[] { "G1.6" });
 

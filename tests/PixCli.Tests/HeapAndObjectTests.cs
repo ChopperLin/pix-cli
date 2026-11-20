@@ -20,7 +20,7 @@ public class HeapAndObjectFixtureTests
 
     private static JsonNode Data(string source, params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         var root = JsonNode.Parse(text)!;
         Assert.Equal(source, root["provenance"]!["source"]!.GetValue<string>());
@@ -29,7 +29,7 @@ public class HeapAndObjectFixtureTests
 
     private static string Error(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.NotEqual(Program.ExitOk, exit);
         return JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>();
     }

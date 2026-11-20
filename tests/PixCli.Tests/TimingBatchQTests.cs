@@ -138,7 +138,7 @@ public class TimingBatchQFixtureTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -265,7 +265,7 @@ public class TimingBatchQFixtureTests
             var outEv = Run("timing.executions", "--capture", output, "--event-id", frame.ToString(System.Globalization.CultureInfo.InvariantCulture), "--side", "cpu", "--range", "all", "--limit", "500");
             Assert.NotEmpty(outEv["executions"]!.AsArray());
             Assert.All(outEv["executions"]!.AsArray(), x => Assert.True(x!["beginNs"]!.GetValue<long>() <= 1_500_000_000 && x["endNs"]!.GetValue<long>() >= 1_000_000_000));
-            var again = Program.Run(new[] { "timing.extract-range", "--capture", capture, "--begin-ns", "1000000000", "--end-ns", "1500000000", "--out", output });
+            var again = PixRun.Run(new[] { "timing.extract-range", "--capture", capture, "--begin-ns", "1000000000", "--end-ns", "1500000000", "--out", output });
             Assert.NotEqual(Program.ExitOk, again.ExitCode);   // an existing --out needs --overwrite true
         }
         finally

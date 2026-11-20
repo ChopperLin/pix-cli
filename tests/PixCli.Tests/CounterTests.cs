@@ -17,7 +17,7 @@ public class CounterCatalogFixtureTests
         string? capture = FixtureOracleTests.FixturePath("fixture-gpu.wpix");
         if (capture == null || ApiHostRunner.Locate() == null) return;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, exit) = Program.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false" });
+        var (text, exit) = PixRun.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false" });
         Assert.True(exit == Program.ExitOk, text);
         var data = JsonNode.Parse(text)!["data"]!;
         int total = data["counterTotal"]!.GetValue<int>();
@@ -28,7 +28,7 @@ public class CounterCatalogFixtureTests
         var ids = new List<uint>();
         for (string? cursor = "0"; cursor != null;)
         {
-            var (pageText, _) = Program.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false", "--cursor", cursor });
+            var (pageText, _) = PixRun.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false", "--cursor", cursor });
             var page = JsonNode.Parse(pageText)!["data"]!["counters"]!;
             foreach (var c in page["items"]!.AsArray())
             {
@@ -54,7 +54,7 @@ public class CounterCatalogFixtureTests
 
         // Oracle 2: D3D's pipeline statistics group holds the 11 D3D12_QUERY_DATA_PIPELINE_STATISTICS fields.
         var group = data["groups"]!.AsArray().Single(g => g!["name"]!.GetValue<string>() == "D3D: Pipeline Statistics")!;
-        var (gText, _) = Program.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--group-id", group["id"]!.ToString(), "--descriptions", "false" });
+        var (gText, _) = PixRun.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--group-id", group["id"]!.ToString(), "--descriptions", "false" });
         var stats = JsonNode.Parse(gText)!["data"]!["counters"]!["items"]!.AsArray().Select(c => c!["name"]!.GetValue<string>()).OrderBy(n => n, StringComparer.Ordinal);
         Assert.Equal(new[]
         {

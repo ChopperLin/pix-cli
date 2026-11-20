@@ -91,7 +91,7 @@ public class TimingAnalysisFixtureTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -127,7 +127,7 @@ public class TimingAnalysisFixtureTests
         Assert.Equal(2, at["total"]!.GetValue<int>());
         Assert.Null(at["items"]![0]!["pixEventStack"]);   // 1 ns: no PIX event encloses it
         Assert.Equal("CpuFrame / Present", at["items"]![1]!["path"]!.GetValue<string>());
-        var (text, _) = Program.Run(new[] { "timing.event-stacks", "--capture", capture, "--range", "all" });
+        var (text, _) = PixRun.Run(new[] { "timing.event-stacks", "--capture", capture, "--range", "all" });
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 
@@ -149,7 +149,7 @@ public class TimingAnalysisFixtureTests
         Assert.Equal(MainThread, main["procThreadId"]!.GetValue<long>());
         Assert.Equal(159767100, main["runNs"]!.GetValue<long>());
         Assert.Equal(main["runNs"]!.GetValue<long>(), main["cores"]!.AsArray().Sum(c => c!["runNs"]!.GetValue<long>()));
-        var (text, _) = Program.Run(new[] { "timing.cpu-usage", "--capture", capture, "--range", "all" });
+        var (text, _) = PixRun.Run(new[] { "timing.cpu-usage", "--capture", capture, "--range", "all" });
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 

@@ -58,7 +58,7 @@ public class ResourceStatesFixtureTests
         string ws = L2Fixture.Workspace();
         foreach (string name in new[] { "FixtureOffscreenRT", "FixtureDepth", "FixtureCheckerTex", "FixtureTriangleVB", "FixtureConstants", "FixtureComputeOut", "FixtureBackBuffer1" })
         {
-            var (text, exit) = Program.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws, "--resource-name", name });
+            var (text, exit) = PixRun.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws, "--resource-name", name });
             Assert.True(exit == Program.ExitOk, text);
             var scan = JsonNode.Parse(text)!["data"]!;
             var expected = scan["usages"]!["items"]!.AsArray().Select(u => u!["globalId"]!.GetValue<long>())

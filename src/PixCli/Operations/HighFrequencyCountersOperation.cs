@@ -30,7 +30,7 @@ internal sealed class GpuHighFrequencyCountersOperation : IOperation
             new ParameterSpec("max-samples", "int", false, "Samples listed inline per series (all samples are in samplesCsv).", "50"),
             Page.CursorParameter,
             Page.LimitParameter,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

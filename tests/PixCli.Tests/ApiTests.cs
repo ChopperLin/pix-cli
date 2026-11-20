@@ -53,7 +53,7 @@ public class ApiFixtureOracleTests
 {
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -110,7 +110,7 @@ public class ApiFixtureOracleTests
         Assert.Equal("OffscreenPass", marker["event"]!["name"]!.GetValue<string>());
         Assert.Equal("marker-or-no-call", marker["kind"]!.GetValue<string>());
 
-        var (text, _) = Program.Run(new[] { "gpu.event", "--capture", capture, "--workspace", ws, "--index", "23", "--expect-name", "Dispatch" });
+        var (text, _) = PixRun.Run(new[] { "gpu.event", "--capture", capture, "--workspace", ws, "--index", "23", "--expect-name", "Dispatch" });
         Assert.Equal(ErrorCodes.EventNameMismatch, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 
@@ -188,7 +188,7 @@ public class ApiFixtureOracleTests
         Assert.Equal(64, uav["desc"]!["Buffer"]!["NumElements"]!.GetValue<int>());
         Assert.Null(cs["rootSignature"]);
 
-        var (text, _) = Program.Run(new[] { "gpu.state", "--capture", capture, "--workspace", ws, "--index", "2" });
+        var (text, _) = PixRun.Run(new[] { "gpu.state", "--capture", capture, "--workspace", ws, "--index", "2" });
         Assert.Equal(ErrorCodes.StateUnavailable, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 
@@ -265,7 +265,7 @@ public class ApiFixtureOracleTests
         string? capture = Ready("fixture-gpu.wpix");
         if (capture == null) return;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, _) = Program.Run(new[] { "gpu.events", "--capture", capture, "--workspace", ws, "--queue-id", "17" });
+        var (text, _) = PixRun.Run(new[] { "gpu.events", "--capture", capture, "--workspace", ws, "--queue-id", "17" });
         Assert.Equal(ErrorCodes.QueueUnsupported, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 }

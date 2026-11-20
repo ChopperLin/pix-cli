@@ -35,7 +35,7 @@ public class ShaderFixtureOracleTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -106,7 +106,7 @@ public class ShaderFixtureOracleTests
             }
         });
 
-        var (text, _) = Program.Run(new[] { "gpu.shader", "--capture", capture, "--workspace", ws, "--index", "2", "--replay", "false" });
+        var (text, _) = PixRun.Run(new[] { "gpu.shader", "--capture", capture, "--workspace", ws, "--index", "2", "--replay", "false" });
         Assert.Equal(ErrorCodes.StateUnavailable, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 }

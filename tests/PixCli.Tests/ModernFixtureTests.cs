@@ -122,14 +122,14 @@ public class ModernFixtureTests
 
     private static JsonNode Data(string op, params string[] args)
     {
-        var (text, exit) = Program.Run(new[] { op }.Concat(args).ToArray());
+        var (text, exit) = PixRun.Run(new[] { op }.Concat(args).ToArray());
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
 
     private static JsonNode Error(string op, params string[] args)
     {
-        var (text, exit) = Program.Run(new[] { op }.Concat(args).ToArray());
+        var (text, exit) = PixRun.Run(new[] { op }.Concat(args).ToArray());
         Assert.NotEqual(Program.ExitOk, exit);
         return JsonNode.Parse(text)!["error"]!;
     }

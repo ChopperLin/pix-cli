@@ -303,7 +303,7 @@ public class TextureFixtureTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -362,7 +362,7 @@ public class TextureFixtureTests
         Assert.Equal(256, cmp["diffPng"]!["width"]!.GetValue<int>());
 
         // Mismatched size is refused explicitly.
-        var (text, exit) = Program.Run(new[] { "gpu.texture-compare", "--workspace", ws, "--artifact", artifact, "--b-artifact", checker["source"]!["artifact"]!["path"]!.GetValue<string>() });
+        var (text, exit) = PixRun.Run(new[] { "gpu.texture-compare", "--workspace", ws, "--artifact", artifact, "--b-artifact", checker["source"]!["artifact"]!["path"]!.GetValue<string>() });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal("texture.mismatch", JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }

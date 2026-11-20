@@ -28,7 +28,7 @@ internal sealed class GpuDrPixOperation : IOperation
             new ParameterSpec("help-text", "bool", false, "Include experiment help text.", "true"),
             Page.CursorParameter,
             Page.LimitParameter,
-            GpuReplayCheckOperation.Flags,
+            GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },

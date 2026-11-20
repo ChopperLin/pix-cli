@@ -23,7 +23,7 @@ public class AcquisitionFixtureTests
 
     private static JsonNode Data(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -73,7 +73,7 @@ public class AcquisitionFixtureTests
         Assert.Equal(2, many["captures"]!.AsArray().Count);
 
         // Never overwrites.
-        var (text, exit) = Program.Run(new[] { "acquire.gpu-capture", "--workspace", ws, "--exe", exe, "--out", out1 });
+        var (text, exit) = PixRun.Run(new[] { "acquire.gpu-capture", "--workspace", ws, "--exe", exe, "--out", out1 });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
@@ -88,7 +88,7 @@ public class SystemMonitorTests
         if (ApiHostRunner.Locate() == null) return;
         try { PixCli.Host.PixLocator.ResolveAdmitted(null); } catch (PixCliException) { return; }
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
-        var (text, exit) = Program.Run(new[] { "system.monitor", "--workspace", ws, "--sample-ms", "200", "--limit", "500" });
+        var (text, exit) = PixRun.Run(new[] { "system.monitor", "--workspace", ws, "--sample-ms", "200", "--limit", "500" });
         Assert.True(exit == Program.ExitOk, text);
         var d = JsonNode.Parse(text)!["data"]!;
         var info = d["metrics"]!["info"]!.AsArray().ToDictionary(x => x!["name"]!.GetValue<string>(), x => x!["value"]!.GetValue<string>());

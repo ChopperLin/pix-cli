@@ -101,7 +101,7 @@ public class TimingTrackFixtureTests
 
     private static JsonNode Run(params string[] args)
     {
-        var (text, exit) = Program.Run(args);
+        var (text, exit) = PixRun.Run(args);
         Assert.True(exit == Program.ExitOk, text);
         return JsonNode.Parse(text)!["data"]!;
     }
@@ -227,7 +227,7 @@ public class TimingTrackFixtureTests
         Assert.InRange(frame["count"]!.GetValue<long>() - (l + r), 0, 1);
         Assert.All(cmp["events"]!.AsArray(), row => Assert.Equal("both", row!["presence"]!.GetValue<string>()));
 
-        var (text, _) = Program.Run(new[] { "timing.compare", "--capture", capture });
+        var (text, _) = PixRun.Run(new[] { "timing.compare", "--capture", capture });
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 
@@ -236,7 +236,7 @@ public class TimingTrackFixtureTests
     {
         string? capture = Fixture();
         if (capture == null) return;
-        var (text, _) = Program.Run(new[] { "timing.context-switches", "--capture", capture, "--tid", "999999999" });
+        var (text, _) = PixRun.Run(new[] { "timing.context-switches", "--capture", capture, "--tid", "999999999" });
         Assert.Equal(ErrorCodes.TimingThreadNotFound, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 
@@ -339,7 +339,7 @@ public class TimingTrackFixtureTests
         Assert.Contains("CpuFrame", events);
         Assert.Contains("ComputePass", events);
 
-        var (text, _) = Program.Run(new[] { "timing.capture", "--exe", exe, "--out", outPath, "--workspace", ws });
+        var (text, _) = PixRun.Run(new[] { "timing.capture", "--exe", exe, "--out", outPath, "--workspace", ws });
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());   // exists, no --overwrite
     }
 
