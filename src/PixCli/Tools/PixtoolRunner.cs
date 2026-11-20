@@ -67,8 +67,11 @@ public sealed partial class PixtoolRunner
         string raw = full.Build() + " " + command.Build();
         var display = full.Display.Concat(command.Display).ToList();
 
-        // Any pixtool chain that opens a capture may start a PIX analysis: serialize it with the hosts.
-        using var gate = command.Display.Contains("open-capture") ? AnalysisGate.Acquire(timeout) : null;
+        // Any pixtool chain that opens a capture (analysis) or launches/attaches to take one (the
+        // capture layer and timing capture use PIX's GPU plugin too) is serialized with the hosts.
+        // Observed: a parallel timing capture turned a concurrent counter catalog into the
+        // 22-counter D3D-only variant.
+        using var gate = NeedsAnalysisGate(command) ? AnalysisGate.Acquire(timeout) : null;
         var result = BoundedProcess.RunRaw(install.PixtoolPath, raw, runDirectory, label, timeout);
         var invocation = new Invocation(result, logPath, display);
         if (result.TimedOut)
@@ -175,4 +178,9 @@ public sealed partial class PixtoolRunner
         catch (IOException) { return ""; }
     }
 
+
+    private static readonly string[] GatedCommands = { "open-capture", "launch", "launch-app", "attach", "take-capture", "take-new-timing-capture", "programmatic-capture" };
+
+    /// <summary>True for chains whose commands start a PIX analysis or a capture session.</summary>
+    public static bool NeedsAnalysisGate(PixtoolCommandLine command) => command.Display.Any(t => GatedCommands.Contains(t));
 }

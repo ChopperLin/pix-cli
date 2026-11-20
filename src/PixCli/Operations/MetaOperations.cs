@@ -63,6 +63,10 @@ public static class OperationCatalog
         new TimingRangeOperation(),
         new TimingMetricsOperation(),
         new TimingCompareOperation(),
+        new GpuOccupancyOperation(),
+        new GpuHighFrequencyCountersOperation(),
+        new GpuDrPixOperation(),
+        new GpuCounterValuesOperation(),
     };
 
     public static IOperation? Find(string name) =>

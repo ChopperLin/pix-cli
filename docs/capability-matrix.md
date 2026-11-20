@@ -54,13 +54,13 @@ Each row has exactly one status:
 | G2 — state at event | 8 | 8 | 8 |
 | G3 — resources | 8 | 8 | 8 |
 | G4 — geometry and shader execution | 5 | 5 | 5 |
-| G5 — performance inside a GPU capture | 5 | 5 | 0 |
+| G5 — performance inside a GPU capture | 5 | 5 | 1 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
 | G7 — editing and visualizers | 2 | 1 | 0 |
 | T — timing capture | 13 | 12 | 12 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 1 |
-| **Total** | **67** | **63** | **51** |
+| **Total** | **67** | **63** | **52** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -80,7 +80,7 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P / API | `save-event-list --counters --counter-groups --queue-name`; `IPixGpuCaptureQueueInfo::GetEvent` | P0 | verified (structure, `gpu.events`, both sources; API = pixtool row for row on fixture, DLSSRR-OFF 20,980 and DLSSRR-ON 20,896 events); counter columns fixture-ready (needs counter permission) |
+| G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P / API | `save-event-list --counters --counter-groups --queue-name`; `IPixGpuCaptureQueueInfo::GetEvent` | P0 | verified (structure, `gpu.events`, both sources; API = pixtool row for row on fixture, DLSSRR-OFF 20,980 and DLSSRR-ON 20,896 events); counter columns verified without the performance-logging permission (`gpu.counter-values` via `CollectCounters` = pixtool `--counters` on all 34 fixture rows x 6 counters; PS Invocations 8,192 and IA Vertices 3 at the draw, CS Invocations 64 at the dispatch; NVIDIA counters too; DLSSRR-OFF all 3,109 Global IDs, collect 28 s) |
 | G0.2 | Counters picker | Counter catalog for this capture and adapter | API / P | `IPixGpuCaptureAnalysis::GetGpuCounters` → `GetCounters` / `GetCounterGroups` (id, name, description, data type, groups); oracle: pixtool `list-counters` | P0 | verified (`gpu.counters`: fixture 3,176 counters equal pixtool's list in order minus its 4 timing columns; 30 groups; D3D pipeline statistics group = the 11 D3D12 fields; DLSSRR-OFF same catalog on this adapter; data type reads 7, undocumented) |
 | G0.3 | Screenshot | Capture-time screenshot PNG | P | `save-screenshot` | P0 | verified (`gpu.screenshot`) |
 | G0.4 | Debug layer replay | Replay validates under debug layer (pass/fail) | P / API (partial) | `run-debug-layer`; `PIX_ANALYSIS_ENABLE_DEBUG_LAYER` (no message API; `StartAnalysis` with it throws `NotImplementedException` on 2610.28) | P0 | verified (`gpu.debug-layer`: fixture verdict `passed` = pixtool exit 0 after the debug-layer request `PIX_OP_GET_TITLE_WARNINGS`; pass/fail only, pixtool prints no messages (`messages.state = unavailable`, see G1.5); the log's one device-removed entry, reason 0x887A0007, is returned verbatim) |
@@ -139,10 +139,10 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G5.1 | Timeline (GPU capture) | Per-queue execution intervals and overlap | API | `CollectTiming` → `IPixGpuCaptureTiming::GetQueueData/GetEventData` | G1.1 | fixture-ready (`gpu.timing`; `CollectTiming` returns 0x8ABC0076 on this machine, likely missing performance-logging permission, unconfirmed) |
-| G5.2 | Occupancy | Occupancy per stage; `collect-occupancy` writes no output | API | `GetOccupancy` → `CollectOccupancy` → `GetPoints/GetEventPoints` | G5.1 | probe-lead |
-| G5.3 | High frequency counters | Time-series counters | P / API | `save-high-frequency-counters`; `GetHighFrequencyCounters` → `CollectCounterData` | G0.2 | probe-lead |
-| G5.4 | Vendor deep analysis | Vendor-plugin analysis blocks | API (partial) | `IPixGpuCaptureDrPix` experiments (`PIX_EXPERIMENT_SOURCE_GPU_PLUGIN`) | G1.1 | probe-lead |
+| G5.1 | Timeline (GPU capture) | Per-queue execution intervals and overlap | API | `CollectTiming` → `IPixGpuCaptureTiming::GetQueueData/GetEventData` | G1.1 | fixture-ready (`gpu.timing`, `--additional-data-sources`; `CollectTiming` returns 0x8ABC0076 = `E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS` (PIX's own enum and runtime message) → `pix.counter_permission_missing` with token evidence; success shape tested, values wait for the permission) |
+| G5.2 | Occupancy | Occupancy per stage; `collect-occupancy` writes no output | API | `GetOccupancy` → `CollectOccupancy` → `GetPoints/GetEventPoints` | G5.1 | fixture-ready (`gpu.occupancy`: catalog verified on the fixture, RTX 5080: 1 type "Wave Occupancy" max 100 slots, 4 stages VTG/PS/Async CS/Sync CS, not supported in the timing pass; `CollectOccupancy` and the timing-pass path return 0x8ABC0076 → `pix.counter_permission_missing`; AMD iGPU or `disable-gpu-plugins` → `feature.unsupported_by_adapter` (0x8ABC0009)) |
+| G5.3 | High frequency counters | Time-series counters | P / API | `save-high-frequency-counters`; `GetHighFrequencyCounters` → `CollectCounterData` | G0.2 | fixture-ready (`gpu.high-frequency-counters`: catalog verified on the fixture, RTX 5080: 140 counters (Nsight Perf SDK metrics, 89 with a maximum), 26 groups, 16 curated sets, none timing-pass capable; set members join the catalog by id; `CollectCounterData` and pixtool `save-high-frequency-counters` both refuse with `E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS`) |
+| G5.4 | Vendor deep analysis | Vendor-plugin analysis blocks | API (partial) | `IPixGpuCaptureDrPix` experiments (`PIX_EXPERIMENT_SOURCE_GPU_PLUGIN`) | G1.1 | verified (`gpu.drpix`: 9 experiments, all source `pix`; the GPU plugin offers none on RTX 5080 or the AMD iGPU (absent, not an error). Fixture oracles: Quad Histogram 8,192 shaded pixels, Vertex/Primitive Efficiency 1 draw / 1 primitive / 0 culled, NonUniformResourceIndex lists GIDs 2 and 6, range scoping to the dispatch gives 0 quads. 1x1 Viewport, ForceEarlyZ, ExecuteIndirect Minimal Command Count return per-experiment `permission_missing` (0x8ABC0076, "Failed to start ETW collection"); DLSSRR-OFF lists the same 9) |
 | G5.5 | LOD stats | Texture LOD usage | L2 | none in 2610.28: no `LodStatsRequest` or LOD view in Microsoft.PIX.UI/Core/Engine.Typedefs, no LOD opcode in `PixOpcode`, no "LodStats"/"LOD stats" string in any install DLL/EXE; only an unreferenced `PixApiResourceDesc` (ClampedCount/MinLODCount/MinLOD); no LOD fact in the PIX API headers | G3.1 | unavailable (audit on 2610.28; reopen if a later PIX build ships a LOD view) |
 
 ## G6 — ray tracing and work graphs (needs an RT / work graph fixture)

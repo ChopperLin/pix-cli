@@ -53,6 +53,10 @@ internal static class Requests
             "gpu.shader-stats" => ShaderStats.Get(doc, request),
             "gpu.descriptor-heap-bindings" => DescriptorHeapBindings.Run(doc, request),
             "gpu.heaps" => Heaps.Get(doc, request),
+            "gpu.occupancy" => Occupancy.Get(doc, Queues(doc), request),
+            "gpu.hf-counters" => HighFrequencyCounters.Get(doc, request),
+            "gpu.drpix" => DrPix.Get(doc, Queues(doc), request),
+            "gpu.counter-values" => CounterValues.Get(doc, Queues(doc), request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;
@@ -215,8 +219,9 @@ internal static class Requests
 
         using var session = AnalysisSession.Start(doc, request);
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var timing = Microsoft.PIX.Extension.GpuCapture.Analysis.PixApiExtensionsGpuCaptureAnalysis.CollectTiming<IPixGpuCaptureTiming>(
-            session.Analysis, request["collectAdditionalDataSources"]?.GetValue<bool>() ?? false);
+        bool additional = request["collectAdditionalDataSources"]?.GetValue<bool>() ?? false;
+        var timing = PerfGate.Collect("CollectTiming", () => Microsoft.PIX.Extension.GpuCapture.Analysis.PixApiExtensionsGpuCaptureAnalysis.CollectTiming<IPixGpuCaptureTiming>(
+            session.Analysis, additional), session);
         long collectMs = sw.ElapsedMilliseconds;
 
         const ulong NoTiming = ulong.MaxValue; // PIX_EVENT_TIMING_NONE
@@ -243,6 +248,9 @@ internal static class Requests
             ["queue"] = new JsonObject { ["id"] = queue.GetId(), ["name"] = Str(queue.GetName()), ["type"] = QueueType(queue), ["eventCount"] = queue.GetEventCount() },
             ["queueDataCount"] = count,
             ["collectTimingMs"] = collectMs,
+            ["collectAdditionalDataSources"] = additional,
+            ["hasOccupancyData"] = (bool)timing.HasOccupancyData(),
+            ["hasHighFrequencyCounterData"] = (bool)timing.HasHighFrequencyCounterData(),
             ["events"] = events,
             ["analysis"] = report,
         };

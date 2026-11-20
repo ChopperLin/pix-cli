@@ -26,12 +26,16 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `acquire.gpu-capture` | pixtool | launch an exe (or attach) and take GPU captures to --out / --out-dir (effectful) |
 | `system.monitor` | PIX API | System Monitor on this machine: device metrics, counter catalog, sampling attempt (reported verbatim) |
 | `gpu.info` | PIX API | capture metadata without replay: format, writing PIX version, device, driver, application, queues |
-| `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` |
+| `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` (or use `gpu.counter-values`) |
 | `gpu.event` | PIX API | one event by index or Global ID: marker path and typed API call parameters |
 | `gpu.state` | PIX API | pipeline state at a draw/dispatch: PSO description, root signature, shaders, bound views with registers and resources |
 | `gpu.replay-check` | PIX API | can this machine replay the capture: PIX's incompatibility verdict, capture vs analysis GPU/driver, adapters, start time |
-| `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission) |
+| `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission; without it `pix.counter_permission_missing`) |
 | `gpu.counters` | PIX API | GPU counter catalog on the analysis adapter: id, name, description, data type, groups (starts an analysis; collects nothing) |
+| `gpu.counter-values` | PIX API | per-event values of named GPU counters (D3D pipeline statistics and vendor counters) on one queue; equals pixtool's counter columns |
+| `gpu.occupancy` | PIX API | occupancy types and stages; with collection (needs performance-logging permission) the (time, slots) points per type/stage, whole replay or one event |
+| `gpu.high-frequency-counters` | PIX API | high-frequency counter catalog, groups and curated sets; with collection (needs performance-logging permission) time-series samples |
+| `gpu.drpix` | PIX API | Dr. PIX experiments (name, category, help, source) and their results over an event range: status, typed metrics, messages |
 | `gpu.shader` | PIX API (replays by default) | shader code at a draw/dispatch per stage: entry point, target, HLSL source / IL / ISA where PIX provides it |
 | `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values (incl. BC1–BC7), PNG (RGBA8/BGRA8, BC1–BC5/BC7) |
 | `gpu.resource-history` | PIX API | work items that use one resource: barriers/copies naming it (with states), draws/dispatches binding it (view, stage, register), reconciled against PIX's binding list; no replay |
