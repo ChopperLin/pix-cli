@@ -50,6 +50,16 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `timing.events` | timing SQLite | per PIX event: CPU/GPU count, total/avg/min/max ns, execution vs stall |
 | `timing.executions` | timing SQLite | individual executions of one event |
 | `timing.counters` | timing SQLite | counter catalog and samples |
+| `timing.context-switches` | timing SQLite | thread lanes: switches of a thread or core (wait reason, priorities, readying thread, switch stack ids); `--view threads` running/ready time per thread |
+| `timing.samples` | timing SQLite | CPU samples of a thread or process with stack ids; `--stacks true` decodes and symbolises (per-frame symbol status) |
+| `timing.sample-tree` | timing SQLite | sample tree: top-down call tree, or per-function / per-module self and inclusive samples |
+| `timing.resolve-symbols` | PIX API | resolve callstack symbols on a run-local copy and write the symbolised capture to `--out` (effectful) |
+| `timing.file-io` | timing SQLite | file I/O lane: devices, operations, per-file totals |
+| `timing.memory` | timing SQLite | CPU allocators and raw alloc/free events |
+| `timing.capture` | pixtool | launch an app and take a timing capture with options (effectful: starts `--exe`, writes `--out`) |
+| `timing.range` | wrapper | range details: events, thread lanes, samples, file I/O, allocations, counters of one window |
+| `timing.metrics` | wrapper | count/min/max/mean/percentiles/histogram of a counter or a PIX event's durations |
+| `timing.compare` | wrapper | two captures or two windows side by side: PIX events and counters by name |
 
 Exit codes: 0 success, 1 operation failure, 2 usage error. GPU atoms never open the caller's
 file: they copy it into a run directory first (PIX may delete files it opens).

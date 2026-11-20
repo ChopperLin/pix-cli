@@ -25,6 +25,7 @@ internal static class Requests
         var timings = new JsonObject();
         var sw = Stopwatch.StartNew();
         var factory = PixApiExtensions.PixCreateFactory<IPixFactory>();
+        if (op.StartsWith("timing.", StringComparison.Ordinal)) return TimingSymbols.Execute(factory, op, capture, request, timings);
         string format = CheckFormat(factory, capture);
         timings["factoryAndFormatMs"] = sw.ElapsedMilliseconds;
 

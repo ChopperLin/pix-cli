@@ -50,6 +50,8 @@ public static class ErrorCodes
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
     public const string Internal = "internal.error";
+    public const string TimingThreadNotFound = "timing.thread_not_found";
+    public const string TimingCaptureFailed = "timing.capture_failed";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

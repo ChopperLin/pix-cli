@@ -24,9 +24,18 @@ internal static class TimingCommon
         return TimingDatabase.Open(capture, install);
     }
 
-    /// <summary>Returns the [begin, end] bound, or (long.MinValue, long.MaxValue) for --range all.</summary>
+    /// <summary>
+    /// Returns the [begin, end] bound: --begin-ns/--end-ns when given ("explicit"), else --range
+    /// (reliable, or (long.MinValue, long.MaxValue) for all).
+    /// </summary>
     public static (long Begin, long End, string Name) Bound(OperationContext context, TimingDatabase db)
     {
+        long? bn = TimingTrack.GetLong(context, "begin-ns"), en = TimingTrack.GetLong(context, "end-ns");
+        if (bn != null || en != null)
+        {
+            if ((en ?? long.MaxValue) < (bn ?? long.MinValue)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--end-ns must be >= --begin-ns.");
+            return (bn ?? long.MinValue, en ?? long.MaxValue, "explicit");
+        }
         string range = context.Args.Get("range") ?? "reliable";
         return range switch
         {
@@ -118,6 +127,8 @@ internal sealed class TimingEventsOperation : IOperation
             TimingCommon.Capture,
             TimingCommon.Range,
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on event name."),
+            TimingTrack.BeginNs,
+            TimingTrack.EndNs,
             new ParameterSpec("sort", "string", false, "name | cpu-total | gpu-total (descending totals).", "name"),
             Page.CursorParameter,
             Page.LimitParameter,
@@ -199,7 +210,7 @@ internal sealed class TimingEventsOperation : IOperation
         };
 
         var result = page.Apply(items.ToList(), o => o, "events");
-        result["range"] = new JsonObject { ["name"] = rangeName, ["beginNs"] = rangeName == "all" ? null : begin, ["endNs"] = rangeName == "all" ? null : end };
+        result["range"] = new JsonObject { ["name"] = rangeName, ["beginNs"] = rangeName == "all" || begin == long.MinValue ? null : begin, ["endNs"] = rangeName == "all" || end == long.MaxValue ? null : end };
         result["note"] = "Statistics count executions fully inside the range. cpu/gpu null = no execution of that kind in range.";
         return result;
     }
@@ -218,6 +229,8 @@ internal sealed class TimingExecutionsOperation : IOperation
             new ParameterSpec("event-id", "int", true, "eventId from timing.events."),
             new ParameterSpec("side", "string", true, "cpu or gpu."),
             TimingCommon.Range,
+            TimingTrack.BeginNs,
+            TimingTrack.EndNs,
             Page.CursorParameter,
             Page.LimitParameter,
         },
@@ -272,6 +285,8 @@ internal sealed class TimingCountersOperation : IOperation
             new ParameterSpec("counter-id", "int", false, "Counter id from the catalog. Ids differ between captures; never hardcode them."),
             new ParameterSpec("name-contains", "string", false, "Catalog filter on counter name."),
             TimingCommon.Range,
+            TimingTrack.BeginNs,
+            TimingTrack.EndNs,
             Page.CursorParameter,
             Page.LimitParameter,
         },
