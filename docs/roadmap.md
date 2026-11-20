@@ -55,8 +55,10 @@ the `pix-cli-pix-analysis` lock (hosts, pixtool runner, probes).
 **Performance (Pareto front).** Measured per call on DLSSRR-OFF (3.3 GB): capture copy + SHA-256
 dominate static reads (~8–20 s), replay start 11 s, one L2 engine request ~1.5 s, PIX API static
 open 1.7 s. In order of payoff:
-1. Content-addressed run-local copy, reused across calls and discarded if its size or timestamp
-   changed after a run (PIX may write to captures it opens); hash once per (path, size, mtime).
+1. **Done.** Content-addressed run-local copy, reused across calls and discarded if its size or
+   timestamp changed after a run (PIX may write to captures it opens); hash once per (path, size,
+   mtime) (`src/PixCli/Tools/CaptureCache.cs`). DLSSRR-OFF `gpu.info`: 7.6 s cold → 1.9 s warm;
+   `gpu.pixel-history`: 51 s → 37 s. Off with `PIX_CLI_NO_CAPTURE_CACHE=1`.
 2. Batch several facts in one replay session (one host process, several engine requests), as
    `gpu.mesh` already does for input + VS output; expose multi-item inputs (pixels, PSOs, groups).
 3. Cache immutable L2 answers per (capture hash, build, request) like the API event lists.

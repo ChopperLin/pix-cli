@@ -54,6 +54,8 @@ PIX GUI shows. See [survey](docs/survey.md), [capability matrix](docs/capability
     untitled new capture): hand PIX only a run-local copy, never the caller's file. This copy
     rule holds for every path and build: 2610.28 migration and timing `ResolveSymbols` also write.
     pixtool command lines are built with `PixtoolCommandLine` (quoted `--opt="value"` form).
+    The run-local copy may be the workspace capture cache (`CaptureCache`): pix-cli-owned, sealed,
+    leased exclusively per run and discarded if PIX changed it; the caller's file is never opened by PIX.
     One PIX analysis per machine covers pix-api-host, pix-l2-host (`src/PixL2Host`, which takes the
     lock before PIX starts) and every pixtool chain that opens a capture (`AnalysisGate`).
 14. **Decompiled PIX code stays out of the repo.** Decompile only into a scratch or `.local/`

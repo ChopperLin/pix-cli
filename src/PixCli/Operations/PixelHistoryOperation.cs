@@ -23,8 +23,28 @@ internal static class GpuL2
         request["capture"] = Path.GetFullPath(run.CopyPath);
         request["stepTimeoutMs"] = (int)Math.Min(int.MaxValue, run.Timeout.TotalMilliseconds);
         var result = new ApiHostRunner(run.Install, run.RunDirectory, kind: HostKind.L2).Run(label, request, run.Timeout + TimeSpan.FromSeconds(30));
+        result.Invocation["captureReleaseWaitMs"] = WaitForRelease(run.CopyPath, TimeSpan.FromSeconds(30));
         context.Provenance["l2Host"] = result.Invocation.DeepClone();
         return result.Data;
+    }
+
+    /// <summary>
+    /// The L2 host exits without PIX's teardown; PIX's replay process can hold the capture for a
+    /// moment after the host is gone (observed: the next PIX API open reported the file missing).
+    /// Waits until the copy opens with no writer, bounded; returns the wait, or -1 if it never did.
+    /// </summary>
+    private static long WaitForRelease(string path, TimeSpan bound)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try
+            {
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) return sw.ElapsedMilliseconds;
+            }
+            catch (IOException) when (sw.Elapsed < bound) { Thread.Sleep(200); }
+            catch (IOException) { return -1; }
+        }
     }
 
     /// <summary>Global ID → event on its GPU queue, from the PIX API event lists (cached per capture).</summary>
@@ -119,9 +139,9 @@ internal sealed class GpuPixelHistoryOperation : IOperation
             ["sample"] = context.GetInt("sample", 0, 0, 64),
             ["ignoreIncompatibilities"] = ignore,
         };
-        var data = GpuL2.Request(context, run, "pixel-history", request);
         var events = GpuL2.GlobalIdIndex(context, run);
         GpuL2.LabelEventSource(context);
+        var data = GpuL2.Request(context, run, "pixel-history", request);
 
         var outPixels = new JsonArray();
         foreach (var p in data["pixels"]!.AsArray())

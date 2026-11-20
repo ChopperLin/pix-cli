@@ -21,13 +21,29 @@ internal static class GpuPixtool
         public required PixtoolRunner Runner { get; init; }
         public required TimeSpan Timeout { get; init; }
 
+        public string? WorkspaceRoot { get; init; }
+        public JsonObject? Provenance { get; init; }
+
         private string? copyPath;
+        private CaptureCache.Lease? lease;
 
         /// <summary>
-        /// The run-local copy PIX is allowed to see, made on first use (cache hits never copy).
-        /// PIX may treat an opened path as a temporary capture and delete or rewrite it.
+        /// The pix-cli-owned copy PIX is allowed to see, made on first use. PIX may treat an opened
+        /// path as a temporary capture and delete or rewrite it. With the capture cache enabled the
+        /// copy is a sealed, exclusively leased cache entry (re-checked after the run, discarded if
+        /// PIX changed it); otherwise a fresh copy in the run directory.
         /// </summary>
-        public string CopyPath => copyPath ??= Capture.CopyToRunDirectory(RunDirectory);
+        public string CopyPath => copyPath ??= MakeCopy();
+
+        private string MakeCopy()
+        {
+            if (WorkspaceRoot == null || !CaptureCache.Enabled) return Capture.CopyToRunDirectory(RunDirectory);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            lease = CaptureCache.Acquire(WorkspaceRoot, Capture.Path, Capture.Sha256, Capture.Bytes, Timeout);
+            if (Provenance != null)
+                Provenance["captureCopy"] = new JsonObject { ["path"] = lease.CopyPath, ["origin"] = lease.Origin, ["leaseWaitMs"] = lease.WaitMs, ["ms"] = sw.ElapsedMilliseconds };
+            return lease.CopyPath;
+        }
 
         public PixtoolCommandLine OpenCapture() => new PixtoolCommandLine().Command("open-capture").Positional(CopyPath);
 
@@ -36,6 +52,14 @@ internal static class GpuPixtool
         /// <summary>Deletes only the exact run-local copy (validated location and length), then checks the original.</summary>
         public void Dispose()
         {
+            if (lease != null)
+            {
+                lease.Dispose();
+                if (Provenance?["captureCopy"] is JsonObject cc) cc["afterRun"] = lease.AfterRun;
+                lease = null;
+                Capture.VerifyUnchanged();
+                return;
+            }
             if (copyPath == null)
             {
                 Capture.VerifyUnchanged();
@@ -58,7 +82,7 @@ internal static class GpuPixtool
             ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture is required.",
                 PixCliException.RecoveryAction("describe_operation", $"Run `pix-cli describe {operation}`."));
         var install = context.AdmittedInstall;
-        var capture = CaptureFile.Identify(capturePath);
+        var capture = CaptureFile.Identify(capturePath, context.Workspace.Root);
         capture.RequireKind(CaptureKind.GpuCapture, operation);
         context.Provenance["capture"] = capture.ToKey();
 
@@ -71,6 +95,8 @@ internal static class GpuPixtool
             RunDirectory = runDir,
             Runner = new PixtoolRunner(install, runDir),
             Timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
+            WorkspaceRoot = context.Workspace.Root,
+            Provenance = context.Provenance,
         };
     }
 

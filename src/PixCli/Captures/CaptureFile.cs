@@ -37,6 +37,7 @@ public sealed class CaptureFile
         ["path"] = Path,
         ["bytes"] = Bytes,
         ["sha256"] = Sha256,
+        ["sha256Source"] = Sha256Source,
         ["kind"] = KindName(Kind),
         ["gpuContainer"] = Container?.ToJson(),
     };
@@ -50,7 +51,13 @@ public sealed class CaptureFile
         _ => "unknown",
     };
 
-    public static CaptureFile Identify(string path)
+    /// <summary>How <see cref="Sha256"/> was obtained: "computed" or "cached (path, length, last-write time unchanged)".</summary>
+    public string Sha256Source { get; init; } = "computed";
+
+    public static CaptureFile Identify(string path) => Identify(path, null);
+
+    /// <param name="workspaceRoot">When given, reuses a cached hash for an unchanged (path, length, timestamp).</param>
+    public static CaptureFile Identify(string path, string? workspaceRoot)
     {
         string full = System.IO.Path.GetFullPath(path);
         if (!File.Exists(full))
@@ -63,13 +70,16 @@ public sealed class CaptureFile
         var head = new byte[GpuContainer.HeaderBytes];
         int read = stream.Read(head, 0, head.Length);
         stream.Position = 0;
-        string sha = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        string? cached = workspaceRoot != null ? PixCli.Tools.CaptureCache.LookupHash(workspaceRoot, info) : null;
+        string sha = cached ?? Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        if (cached == null && workspaceRoot != null) PixCli.Tools.CaptureCache.StoreHash(workspaceRoot, info, sha);
         var kind = Classify(head.AsSpan(0, read));
         return new CaptureFile
         {
             Path = full,
             Bytes = info.Length,
             Sha256 = sha,
+            Sha256Source = cached != null ? "cached (path, length, last-write time unchanged)" : "computed",
             Kind = kind,
             LastWriteUtc = info.LastWriteTimeUtc,
             Container = kind == CaptureKind.GpuCapture ? GpuContainer.Read(head.AsSpan(0, read)) : null,

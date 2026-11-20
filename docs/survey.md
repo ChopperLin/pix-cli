@@ -488,3 +488,29 @@ The game capture was not used for these rows.
     (`--measure-cycles` gives cycles: Close 39,431 vs 0.0105 ms).
   - **Options.** `--loop --loop-count=3` adds `Time 0..2`. `--time-cpu="true"` is rejected
     (`Unexpected option`).
+
+## Capture cache and fixture incident (2026-11-19)
+
+- **Capture cache.** Each GPU atom used to hash the caller's file, copy it and hash the copy (three
+  full passes; ~8 s on 3.3 GB before any PIX work). Now the SHA-256 is cached per (path, length,
+  last-write time) and the copy lives once per capture hash under `<workspace>/cache/captures/`,
+  sealed with its (length, timestamp) after verification, leased exclusively per run (mutex per
+  cache entry) and re-checked after the run; a copy PIX changed is discarded. Provenance shows
+  `capture.sha256Source` and `captureCopy.origin/afterRun`. PIX API static opens and L2 runs left
+  the copy unchanged in every observed run.
+- **PIX holds the capture briefly after the L2 host exits** (fast exit, no PIX teardown): the next
+  PIX API open reported `NO_FILE` until PIX's replay process released it, ~600 ms later. L2 atoms
+  now resolve events through the PIX API before the L2 request, and wait (bounded, 30 s) until the
+  copy opens without a writer afterwards (`l2Host.captureReleaseWaitMs`).
+- **Fixture loss.** Removing a parallel agent's worktree with `git worktree remove --force`
+  followed junctions the agent had created into the main checkout and deleted `.local/fixtures`.
+  Restored: `fixture-gpu.wpix` and `game-2610/DLSSRR-OFF.wpix` from byte-identical copies
+  (SHA-256 `d4a4bc9d…`, `d6ee521d…`); the original game captures from `files/dlssrr-pix.7z`;
+  `game-2610/DLSSRR-ON.wpix` re-migrated (migration is not byte-deterministic: new SHA-256
+  `d6bd42df…`, still 20,896 events); `fixture-timing.wpix` re-captured (10,526,720 bytes).
+  **Lost:** the 2505.30 fixture captures (`pix-2505.30/`, the legacy-migration oracle; 2505.30 is
+  no longer installed, so they cannot be re-made), `drv-610.88/`, and the agent's writable PIX
+  copy for G0.7. Tests that need them skip by returning early (they count as passed). Prevention:
+  `PIX_CLI_FIXTURES` lets worktrees use the main fixtures by absolute path; agents must not link
+  `.local`, and junctions are removed before any worktree removal.
+

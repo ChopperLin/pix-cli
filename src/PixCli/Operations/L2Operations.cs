@@ -64,9 +64,9 @@ internal sealed class GpuShaderReferencesOperation : IOperation
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
-        var data = GpuL2.Request(context, run, "shader-references", new JsonObject { ["op"] = "gpu.shader-references", ["ignoreIncompatibilities"] = ignore });
         var index = GpuL2.GlobalIdIndex(context, run);
         GpuL2.LabelEventSource(context);
+        var data = GpuL2.Request(context, run, "shader-references", new JsonObject { ["op"] = "gpu.shader-references", ["ignoreIncompatibilities"] = ignore });
 
         var shaders = data["shaders"]!.AsArray().Select(s => s!.AsObject())
             .Where(s => shaderId == null || s["shaderId"]!.GetValue<ulong>() == shaderId)
@@ -153,14 +153,14 @@ internal sealed class GpuPsoUsageOperation : IOperation
             resolvedFrom = new JsonObject { ["event"] = ev.ToJson(includePath: true), ["queueId"] = queue["id"]!.DeepClone(), ["psoApiObjectId"] = psoId.DeepClone(), ["psoName"] = pso["name"]?.DeepClone() };
         }
 
+        var index = GpuL2.GlobalIdIndex(context, run);
+        GpuL2.LabelEventSource(context);
         var data = GpuL2.Request(context, run, "pso-usage", new JsonObject
         {
             ["op"] = "gpu.pso-usage",
             ["psoApiObjectIds"] = new JsonArray(listed.Select(i => (JsonNode)JsonValue.Create(i)!).ToArray()),
             ["ignoreIncompatibilities"] = ignore,
         });
-        var index = GpuL2.GlobalIdIndex(context, run);
-        GpuL2.LabelEventSource(context);
         return new JsonObject
         {
             ["resolvedFrom"] = resolvedFrom,
@@ -211,12 +211,12 @@ internal sealed class GpuWarningsOperation : IOperation
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var index = GpuL2.GlobalIdIndex(context, run);
+        GpuL2.LabelEventSource(context);
         var data = GpuL2.Request(context, run, "warnings", new JsonObject
         {
             ["op"] = "gpu.warnings", ["group"] = group, ["maxInstancesPerWarning"] = maxInstances, ["ignoreIncompatibilities"] = ignore,
         });
-        var index = GpuL2.GlobalIdIndex(context, run);
-        GpuL2.LabelEventSource(context);
 
         var warnings = data["warnings"]!.AsArray().Select(w => w!.AsObject()).ToList();
         foreach (var w in warnings)
