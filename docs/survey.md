@@ -796,6 +796,60 @@ and skip when it is unset.
 `timing.resolve-symbols` 0.8 s end to end, `timing.capture` 5.1 s for a 1.5 s capture.
 
 
+## Batch J2 (2026-11-19): timing analysis views (T1.12, T1.14, T2.6–T2.9, T2.11)
+
+**Oracle: PIX's own native queries.** `PixStorage.dll` exports the `P3S*` query API the timing GUI
+and PIX's MCP server sit on (`Microsoft.PIX.Storage.Query` in Microsoft.PIX.TimingCaptures).
+`tools/probes/timing-p3s-oracle/p3s_oracle.py` calls them with ctypes on a run-local copy
+(`P3SOpenStorage`, `Writable = 0`); `compare_p3s.py` compares pix-cli with them value by value.
+pix-cli never calls these exports (internal, undocumented): product facts still come from the
+timing SQLite path, and every analysis view is either an exact PIX fact or a labelled pix-cli
+derivation checked against the GUI's own query. Calls used: `P3SQueryCoreThreadRuns` (Capture
+Summary CPU Utilization % and Thread core usage), `P3SAnalyzeMemoryAllocations` (memory pivot
+pairing), `P3SQueryMemoryEventsInAllocatorEx` (outstandingSize), `P3SQueryCpuMemoryLeakSizeRange`,
+`P3SQueryAggregateStackSamples`, `P3SQueryAggregateContextSwitchStacks`,
+`P3SQueryExecutionsInThread`, `P3SQueryPixEvent{Duration,ScheduledTime,StalledTime}Range`,
+`P3SQueryPixCpuConsolidatedEvent{ScheduledTime,Stall}Range`. Struct layouts and calling convention
+come from the decompiled P/Invoke declarations (kept under `.local/decomp`). Large structs passed
+by value to callbacks are pointers on x64. `P3SQueryCpuUsageRange` aggregates the sampled CpuUsage
+metric series (avg over ~100 ms buckets), not the Capture Summary number.
+
+**T1.12 event attribution.** GUI rule (`PixEventStackCache`): per level from 0, the execution with
+the greatest begin ≤ t whose end ≥ t (both inclusive); stop at the first level without one.
+PixStorage's `PixSampleEnclosingEvent` virtual table (hidden constraints ProcThreadId, StartTime,
+EndTime; one row per sample × level, `IsDeepest`) is PIX's own attribution of samples: equal for all
+129 fixture and 335 PDB-fixture main-thread samples. `PixCpuExecution.Level` is 0-based.
+
+**T1.14 pairing.** HeapAlloc pairs a free with the open allocation at the same base. VirtualAlloc
+works on page ranges: only MEM_COMMIT events allocate; a commit owns the bytes no live piece owns and
+splits live pieces at its boundaries; a MEM_DECOMMIT / MEM_RELEASE frees every live piece it overlaps
+(splitting partly covered ones). PIX returns allocations whose alloc lies in the range and frees
+from anywhere. `outstandingSize` = bytes of the alloc event never freed in the whole capture
+(window-independent). `MemoryPairing` (57 rows) is a subset, not the pairing. `HeapFacts`
+(`HeapFactId` 1 HeapTags, 2 HeapMemState, 3 HeapXMemFlags) is empty in all fixtures.
+
+**Two stacks at one (thread, time).** The PDB fixture has 110 such `PixThreadCallstack` keys (one
+kernel + user, one user only). PIX's per-item MCP queries take the first; its GUI aggregations
+(`P3SQueryAggregateStackSamples`, `…ContextSwitchStacks`) file the item under stack 0. The analysis
+views default to the GUI behaviour (`--ambiguous-stacks none`) and count them; `first` gives the
+timing.samples / timing.context-switches answer.
+
+**T2.9 run accounting** (`P3SQueryCoreThreadRuns`, equal for every core and thread on three
+captures): a switch in the window ends the run of the previous switch's incoming thread; the first
+switch's leading run goes to the last earlier switch's incoming thread, else to
+`Cores.StartingThreadId`; the run open at the window end counts up to the end except for the idle
+thread. Usage % = run / window × 100; thread usage = run / run of all threads incl. idle.
+
+**T2.11.** `PixCpuExecutionTimes` sums equal PIX's scheduled / stalled ranges (inclusive). Its
+hidden `CpuExecutionRowId` reads 0; rows join `PixCpuExecution` on (EventId, begin, end). Exclusive
+values follow the pivot rule (inclusive minus direct children at level + 1 overlapping the parent).
+PIX's GUI computes exclusive stall from context switches (stall credited where the switch-in
+falls); pix-cli subtracts the children's `PixCpuExecutionTimes` stall instead (not separately
+proven equal). `ApiCommandQueue.ProcessId` is a `Processes` row id, not an OS pid.
+
+**Not covered:** PIX event stack of file I/O (no fixture has file I/O on a thread with PIX events),
+performance / efficiency % and normalized execution (T2.10), Xbox-only allocators.
+
 ## Batch G (2026-11-19): performance inside a GPU capture
 
 Atoms: `gpu.timing` (G5.1), `gpu.counter-values` (G0.1 counter columns), `gpu.occupancy` (G5.2),

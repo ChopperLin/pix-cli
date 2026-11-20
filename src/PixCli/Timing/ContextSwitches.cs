@@ -69,6 +69,28 @@ public static class ContextSwitches
         return d;
     }
 
+    /// <summary>
+    /// The (tid, timestamp) keys that carry more than one PixThreadCallstack row. Observed on 2610.28
+    /// (fixture-timing-full.wpix, main thread: 69 samples, 6 switch-ins): PIX's per-item MCP queries
+    /// take the first stack, while its GUI aggregation (P3SQueryAggregateStackSamples /
+    /// P3SQueryAggregateContextSwitchStacks) files such items under stack 0 (no stack).
+    /// </summary>
+    public static HashSet<(long Tid, long Ts)> AmbiguousStacks(TimingDatabase db, ICollection<(long Tid, long Ts)> keys)
+    {
+        var amb = new HashSet<(long, long)>();
+        if (keys.Count == 0) return amb;
+        var want = keys.ToHashSet();
+        var seen = new HashSet<(long, long)>();
+        long min = keys.Min(k => k.Ts), max = keys.Max(k => k.Ts);
+        foreach (var r in db.Rows($"select OSThreadId t, Timestamp ts from PixThreadCallstack where +OSThreadId in ({TimingTrack.InList(keys.Select(k => k.Tid))}) and +Timestamp >= $a and +Timestamp <= $z",
+                     ("$a", min), ("$z", max)))
+        {
+            var k = (TimingCommon.L(r["t"]), TimingCommon.L(r["ts"]));
+            if (want.Contains(k) && !seen.Add(k)) amb.Add(k);
+        }
+        return amb;
+    }
+
     /// <summary>Full JSON for a page of switches: names, wait reason, ready info, stack ids.</summary>
     public static List<JsonObject> Decorate(TimingDatabase db, IReadOnlyList<Switch> page, Dictionary<long, string?> threadNames)
     {
