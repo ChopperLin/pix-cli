@@ -702,3 +702,95 @@ DLSSRR-OFF. Every run left no `WinPix*` process behind.
   install; no LOD string in the UI's string literals or XAML. The only trace is
   `Microsoft.PIX.Engine.TypeDefs.PixApiResourceDesc` (ResourceId, SizeBytes, …, ClampedCount,
   MinLODCount, MinLOD), which no request in the UI references.
+
+## Batch E (2026-11-19): timing-capture track (T1.4–T1.7, T2.1–T2.3, X3)
+
+**Shipped timing surface on 2610.28.** `IPixTimingCaptureDocument` has only `ResolveSymbols`,
+`Save`, `SaveAs`, `GetPixStoragePath`, `GetCapturePath`, `Close`: every fact is read through the
+timing SQLite path. `PixTimingCapturesMcp.exe` (stdio JSON-RPC, one line per message) answers
+`tc_query_*` tools through native `P3SQuery*` exports of `PixStorage.dll`; pix-cli does not call it
+but uses it as the oracle (`tools/probes/timing-mcp-oracle`, always on a run-local copy). Observed:
+its default visible process is the title process only; large results spill to
+`%LOCALAPPDATA%\PIX\mcp\responses` unless `tc_set_response_options destination=inline`; its metric
+tree (`tc_list_metric_groups`, `tc_search_metrics`) is empty in the standalone server.
+
+**PixStorage virtual tables beyond the blog's five** (`pragma module_list`):
+`ContextSwitch(Core, Timestamp, FromProcThreadId, ToProcThreadId, ReadyThreadId, FromThreadPriority, ToThreadPriority, FromThreadWaitReason)`,
+`PixThreadCallstack(OSThreadId, Timestamp, StackId)`,
+`PixSampleEnclosingEvent(Timestamp, Level, EventId, IsDeepest, BeginTimestamp, EndTimestamp; hidden ProcThreadId, StartTime, EndTime)`,
+`CpuMemoryEvent(OSProcessId, AllocatorId, Timestamp, BaseAddress, Size, Flags, OSThreadId, IsFree)`,
+`FileEvents(BeginTimestamp, EndTimestamp, DeviceId, FileId, ProcThreadId, Offset, Size, TypeId, Type, Flags0, Flags1, Status)`.
+Their rowid equals the MCP `instanceId` (context switches, file operations, memory events).
+- **Constraint push-down is unsafe:** `select count(*) from FileEvents where DeviceId=2` returns
+  2,826,304 rows on the oracle capture (true: 54,352). Timestamp, thread, core and process
+  constraints on the other tables returned correct counts, but pix-cli writes every virtual-table
+  filter as `+Column` so SQLite evaluates it. Full scans are cheap (205,322 switches + 97,765 file
+  events in ~0.1 s).
+- `FileEvents.Type` text calls TypeId 2 `unknown`; MCP decodes 0 Create, 2 Close, 4 Read, 5 Write.
+
+**Context switches (T1.4).** Wait reasons are KWAIT_REASON values; ready info is `ReadyThread`
+(`ReadyingThreadRowId` → `Threads`; AdjustReason 0 None, 1 Unwait, 2 Boost). Stack ids, matched
+against MCP `tc_query_context_switch_details`: `toStackId` = `PixThreadCallstack(to tid, switch
+time)`; `fromStackId` = the stack at the outgoing thread's *next* switch-in (PIX applies this to
+the idle thread 0 too, across cores); `readyingStackId` = the readying thread's stack at the ready
+time. Fixture (`fixture-timing.wpix`): main thread (pid 31176, tid 47032) 1,112 switches
+(`Threads.ContextSwitchCount` counts both directions: 556 in + 556 out), thread 3888 3,922, core 16
+11,181; all equal MCP including 16,215 detail records. 147,201 switches in the capture
+(= `Cores.ContextSwitchCount` sum and the MCP manifest). `CaptureContextSwitchAndReadyThread` is 2
+with callstacks and 1 with `--no-callstacks`.
+
+**Samples and stacks (T1.5).** `CpuSample(Core, Timestamp, ProcThreadId)` (fixture 9,346 rows =
+`Threads.SampleCount` sum); a sample's stack is `PixThreadCallstack(tid, sample time)` (main thread
+128 of 129, = MCP). 110 (tid, timestamp) pairs of the PDB fixture carry two stacks; PIX takes the
+first (lowest rowid). Without `--stacks-for-all-processes` only the title process has sample stacks
+(fixture: title 167 of 170 samples, other processes 0 of 8,794; the idle thread's tid 0 matches
+200 of its 382 samples to stacks recorded under tid 0). `Stacks.Addresses` is little-endian uint64 per frame, leaf
+first, kernel frames before user frames (= MCP `kernelFrames + userFrames`). `Images` holds
+per-process load address/size/lifetime, kernel images under OSProcessId 0; `PELoadAddress` is
+stored as signed int64 (negative for kernel addresses). An image without a CodeView record has no
+`Modules` row (Release fixture exe; kernel images without `--merge-kernel-images`, not tried).
+Timer interval: `ProfileSourceConfig.NewInterval` 10,000 (100 ns units) = 1 ms.
+- **ResolveSymbols** (PIX API host op `timing.resolve-symbols`, `src/PixApiHost/TimingSymbols.cs`):
+  opens the run-local copy, resolves (82 ms), `Save()` writes `FunctionInformation`, `SymbolStrings`,
+  `SourceFile`, `SourceLine` into the copy (27,582,464 → 27,668,480 bytes; no -wal left). With an
+  empty search path PIX still found the fixture PDB at the absolute path recorded in `Modules`
+  (272 functions, 1,554 source lines); system DLLs (67 modules) stay `pdb-not-found` without a
+  symbol path. Status text: "Loading cached symbols... (1/7)", "Loading uncached symbols... (3/7)",
+  "Processing uncached symbols... (4/7)".
+- Matched MCP `tc_query_stacks` on the symbolised copy: main thread 335 samples, 8,732 frames;
+  addresses, modules, functions (MCP prints `module!function`, `module!<unknown>`), source files
+  and lines equal; 967 frames resolved (`wmain` → `Fixture::RenderFrame` in main.cpp).
+
+**File I/O (T1.6)** and **memory (T1.7)** need capture options; the fixture timing capture has
+neither (`state: not-recorded`, never an empty list). Oracle: `fixtures/timing-oracle/timing_oracle.py`
+under pixtool. Title-process file operations on E: 218 and C: 2 equal MCP
+`tc_query_file_ops_on_io_device` record for record (instanceId, times, file, offset, size, type,
+flags, NTSTATUS); 36 complete rounds: write 65,536 @0, read 4,096 @8,192, read 512 @60,000, all
+on thread "OracleWorker"; a pid 4 (System) write of 65,536 B to the same file appears only under
+`--process all`. MCP's `parallelLevel` is not a FileEvents column. Memory: allocators
+`MemoryAllocatorInfo` (procAllocatorId = pid << 32 | allocatorId; 0 VirtualAlloc, 1 HeapAlloc,
+2 XMemAlloc, 3 Kernel Pool, 32+n CustomAlloc n); raw events VirtualAlloc 86, HeapAlloc 362 equal
+MCP `tc_query_raw_memory_events_in_allocator`; 37 × 1 MiB VirtualAlloc/VirtualFree, 36 × 12,345 and
+777-byte HeapAlloc/HeapFree. For HeapAlloc `Flags` holds the heap handle (MCP decodes it as MEM_*
+flags, which is meaningless); pix-cli decodes flags for VirtualAlloc only. `--pix-alloc-events`
+added nothing to Capture Options.
+
+**Wrappers (T2.1–T2.3)** call the public atoms through `OperationCatalog` with explicit arguments
+(`TimingCompose`) and record each call in provenance. `timing.events`, `timing.executions` and
+`timing.counters` now also accept `--begin-ns/--end-ns` (default behaviour unchanged).
+
+**Captures taken** (under `.local/ws-agentE/fixtures`, analysis lock held; `<ws>` = `E:\Code\pix-cli\.local\ws-agentE`):
+```text
+cmake -S fixtures/d3d12-fixture -B <ws>/build/d3d12-fixture -G "Visual Studio 17 2022" -A x64 -DWINPIXEVENTRUNTIME_DIR=E:/Code/pix-cli/.local/deps/winpixeventruntime
+cmake --build <ws>/build/d3d12-fixture --config RelWithDebInfo
+pixtool launch "<ws>\build\d3d12-fixture\RelWithDebInfo\d3d12-fixture.exe" --timing --setenv="FIXTURE_SECONDS=15" take-new-timing-capture "<ws>\fixtures\fixture-timing-full.wpix" --duration=3000 --file-io --virtual-alloc-events --heap-alloc-events --pix-alloc-events
+pixtool launch "C:\Python313\python.exe" --command-line="-I <repo>\fixtures\timing-oracle\timing_oracle.py <ws>\fixtures\oracle-io 10" --timing take-new-timing-capture "<ws>\fixtures\oracle-timing.wpix" --duration=3000 --file-io --virtual-alloc-events --heap-alloc-events
+pix-cli timing.capture --exe .local\build\d3d12-fixture\Release\d3d12-fixture.exe --env FIXTURE_SECONDS=15 --out <ws>\fixtures\x3-fixture.wpix --duration-ms 1500
+```
+`fixture-timing-full.wpix` 27,582,464 B (sha256 ef74b772…), `oracle-timing.wpix` 18,522,112 B
+(c6ec98b9…), `x3-fixture.wpix` 10,317,824 B (7ab7088a…). Tests read them from `PIX_CLI_TIMING_FIXTURES`
+and skip when it is unset.
+
+**Timings** (fixture, warm): context switches of a thread 45 ms, sample tree 90 ms, `timing.range`
+0.8 s (~15 atom calls), `timing.compare --section counters` 2.4 s (fixture 102 counters vs the X3 capture),
+`timing.resolve-symbols` 0.8 s end to end, `timing.capture` 5.1 s for a 1.5 s capture.

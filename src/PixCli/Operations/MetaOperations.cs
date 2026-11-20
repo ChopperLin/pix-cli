@@ -53,6 +53,16 @@ public static class OperationCatalog
         new TimingEventsOperation(),
         new TimingExecutionsOperation(),
         new TimingCountersOperation(),
+        new TimingContextSwitchesOperation(),
+        new TimingSamplesOperation(),
+        new TimingSampleTreeOperation(),
+        new TimingFileIoOperation(),
+        new TimingMemoryOperation(),
+        new TimingResolveSymbolsOperation(),
+        new TimingCaptureOperation(),
+        new TimingRangeOperation(),
+        new TimingMetricsOperation(),
+        new TimingCompareOperation(),
     };
 
     public static IOperation? Find(string name) =>
