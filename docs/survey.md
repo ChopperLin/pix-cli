@@ -796,6 +796,67 @@ and skip when it is unset.
 `timing.resolve-symbols` 0.8 s end to end, `timing.capture` 5.1 s for a 1.5 s capture.
 
 
+## Batch J1 (2026-11-19): timing data atoms (T0.2–T0.4, T1.8–T1.11, T1.16)
+
+**Second oracle: P3S.** The MCP server has no tool for ExecuteCommandLists executions, command
+lists, CPU ↔ GPU links, custom data, GPU frames or dropped-data counts.
+`tools/probes/timing-p3s-oracle` calls PIX's own `Microsoft.PIX.Storage.Query` (the layer the GUI and
+the MCP server use, over `P3SQuery*` exports of `PixStorage.dll`) on a run-local copy. Its structs are
+embedded NoPIA types inside `Microsoft.PIX.TimingCaptures.dll` (`TypeIdentifier` 583B1E2B…), so the
+probe calls everything by reflection. `compare_j1.py` runs every atom against MCP and P3S; all
+checks equal on `fixture-timing.wpix`, `fixture-timing-full.wpix` and `oracle-timing.wpix`.
+Quirk: `QueryThreads(processId 0)` and MCP `tc_query_threads` without `processId` return only
+pid 0's idle thread, so the oracle asks per process.
+
+**Packed range blobs** (little-endian; sizes = P3S `CaptureFacts.*Size`). Record i of range row r
+has instance id `r * 5000 + i` (`MaxRange*` = 5000 for every family). This equals the PixCpuMarker
+and PixGpuExecution rowids and the MCP / P3S ids:
+- `PixCpuMarkerRange.Markers`, 21 B: InfoId u64, Timestamp i64, Color u32, SubType u8
+  (0 Standard, 1 GpuBegin, 2 GpuEnd). The PixCpuMarker virtual table drops SubType.
+- `GpuApiMarkerRange.ApiMarkers`, 16 B: NameId u64, Timestamp i64. API markers are the D3D12 calls
+  (BeginEvent, Dispatch, ResourceBarrier, Present, …).
+- `GpuWorkRange.Work`, 36 B: ExecutionId u64, CommandListIndex u32, ApiMarkerId u64, Begin i64,
+  End i64. There is no Count column. The row gives the hardware queue, API queue and overlap level.
+  `ApiMarkerGpuWorkMap` is empty: the work → marker link lives in the record.
+- `ApiQueueExecutionCommandList.CommandLists`, 32 B: Begin i64, End i64, Index u32,
+  ParallelLevel u32, NameId u64. Index = the work items' CommandListIndex. It is a per-capture
+  sequence (181, 183, … in the fixture), not the position in the ExecuteCommandLists call. PIX's
+  `QueryCommandListApiMarkers` = min / max ApiMarkerId of the list's work (534 / 534).
+- `ApiCommandQueue.ProcessId` is a `Processes` row id. A queue without work stores NULL counts,
+  which MCP prints as 0.
+
+**Markers and links.** The fixture calls no PIXSetMarker. Every CPU marker is PIX's CPU-side record
+of a GPU PIX event (`PIXBeginEvent/EndEvent(cl, …)`): GpuBegin carries the event name and GpuEnd the
+matched name. An unpaired end is called "$END GPU EVENT" (colour #FFFF0000). `PixMarkerInfo.CpuCount`
+(= MCP count) counts the begins only. `CpuGpuExecutionMap` maps both the begin and the end marker to
+the GPU execution (`PixGpuExecution` rowid). Fixture: 3,672 links = 1,836 GPU executions × 2
+(459 frames × 4 events). The 8 unlinked markers are the last frame's 4 begins (after capture stop)
+and 4 "$END GPU EVENT". First frame's CPU begin marker → GPU begin: 2.0 ms in `fixture-timing`, 8.3 ms
+in the full capture.
+
+**Health.** `CaptureStats` checkpoints are cumulative. `DroppedData.Type` is 3 ContextSwitch,
+7 CpuSample, 8 FileData: sums per type equal `P3SQueryDroppedDataCounts` on all three captures.
+`LaneId` is an OS tid for most rows. No other type was seen. `TruncatedData` (fixture: rows
+(1, 1), (2, 0)) is never read by PIX's managed code and is reported raw. CaptureFacts id 5 =
+processorCount. The blob-size facts are ambiguous by value and stay unnamed.
+
+**Custom data and frames.** One `CustomDataTypeInfo` per monitor: name "Monitor #{}1" (the GUI
+drops "{}"), sub-name = the adapter, type definition `MonitorLane`, marker "VSync". The fixture
+has 461 VSyncs, about 6.94 ms apart on this machine. `GpuFrame` holds only an all-NULL placeholder
+row (Id 0, which `ApiQueueExecution.FrameToken = 0` references), and `QueryGpuFramesStored` is
+false. pix-cli reports `not-stored`, never an empty list.
+
+**API objects.** `ApiObjects.ObjectType` = PIX's ApiObjectQueryType (0 Resource, 1 Heap,
+2 PipelineState, 3 StateObject, 4 CommandAllocator, 5 DescriptorHeap, 6 MetaCommand). `Type` is the
+command-list type for allocators and the descriptor-heap type for heaps. Lifetime follows PIX's
+ApiObject: end = free time, else capture stop with hasEndTime false. The fixture's 17 objects are
+resources, PSOs, command allocators and the shader-visible SRV/UAV heap. These have no row: the
+RTV / DSV heaps, root signature, fence, device, queue, command list and the init-time staging
+upload buffer. The `CpuPageProperty` column equals the heap type's resolved CPU page property
+(1 for DEFAULT, 2 for UPLOAD) and is reported raw. `ThreadApiObjectEvent` is empty in every
+fixture.
+
+
 ## Batch G (2026-11-19): performance inside a GPU capture
 
 Atoms: `gpu.timing` (G5.1), `gpu.counter-values` (G0.1 counter columns), `gpu.occupancy` (G5.2),

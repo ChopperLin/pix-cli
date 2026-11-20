@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Timing oracle for PIX 2610.28 (exact build): calls PIX's own P3S queries (Microsoft.PIX.Storage.Query
+    in Microsoft.PIX.TimingCaptures.dll over the native P3SQuery* exports of PixStorage.dll), the layer
+    the PIX GUI and PixTimingCapturesMcp.exe use, for facts the MCP server has no tool for
+    (ExecuteCommandLists executions, command lists, CPU marker <-> GPU execution links, custom data,
+    GPU frames, dropped-data counts, cores). Prints one JSON document. PIX assemblies are referenced
+    from the install directory at compile time only (Private=false). Always hand it a run-local copy.
+    Probe code, not product code (AGENTS.md rule 7); not part of PixCli.slnx.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <RootNamespace>TimingP3sOracle</RootNamespace>
+    <PixInstallDir Condition="'$(PixInstallDir)' == ''">C:\Program Files\Microsoft PIX\2610.28</PixInstallDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.PIX.TimingCaptures"><HintPath>$(PixInstallDir)\Microsoft.PIX.TimingCaptures.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Microsoft.PIX.Core"><HintPath>$(PixInstallDir)\Microsoft.PIX.Core.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+</Project>

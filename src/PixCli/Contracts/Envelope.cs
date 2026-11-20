@@ -58,6 +58,7 @@ public static class ErrorCodes
     public const string Internal = "internal.error";
     public const string TimingThreadNotFound = "timing.thread_not_found";
     public const string TimingCaptureFailed = "timing.capture_failed";
+    public const string TimingBlobUnsupported = "timing.blob_unsupported";
     public const string PerfCollectionFailed = "perf.collection_failed";
     public const string PerfDataAbsent = "perf.data_absent";
     public const string CounterNotFound = "counter.not_found";
