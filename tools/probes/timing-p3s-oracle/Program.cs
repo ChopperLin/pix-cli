@@ -1,5 +1,7 @@
 // Usage: timing-p3s-oracle <run-local-copy.wpix> <section>...
 //   sections: facts dropped messages cores ecl cmdlists links-gpu links-cpu custom frames
+//   parameterised: hotpath:<ptid>:<start>:<end> (PIX's managed HotPath, the GUI "Calculate hot path"),
+//     thread-switches:<ptid>:<start>:<end>, core-switches:<core>:<start>:<end>, core-at:<ptid>:<t>[:<t>...]
 // Prints one JSON object {section: ...}. Never pass the caller's capture: PIX opens the file itself.
 //
 // The P3S structs (CaptureFacts, GpuApiExecutionInfo, ...) are embedded NoPIA types inside
@@ -267,8 +269,77 @@ internal sealed class Oracle
                 return new JsonObject { ["stored"] = (bool)r[1], ["frames"] = J(Fetch("QueryGpuFrames", "GpuFrameInfo", 0, null, null, t0, t1)) };
             }
             default:
+                return ParamSection(section);
+        }
+    }
+
+    // ---- parameterised sections (name:arg:arg...) -----------------------------------------------
+
+    private static long A(string[] p, int i) => long.Parse(p[i], System.Globalization.CultureInfo.InvariantCulture);
+
+    private JsonNode ParamSection(string section)
+    {
+        string[] p = section.Split(':');
+        switch (p[0])
+        {
+            case "hotpath": // hotpath:<procThreadId>:<start>:<end>  PIX's managed HotPath.TryCalculatePath (the GUI's "Calculate hot path")
+            {
+                var hp = asm.GetType("Microsoft.PIX.HotPath", true);
+                var m = hp.GetMethod("TryCalculatePath", BindingFlags.Public | BindingFlags.Static);
+                var ps = m.GetParameters();
+                var a = new object[] { s, A(p, 2), A(p, 3), Convert((ulong)A(p, 1), ps[3].ParameterType), CancellationToken.None, null };
+                object hr = m.Invoke(null, a);
+                var o = new JsonObject { ["hr"] = (uint)Hr(hr) };
+                if (Hr(hr) < 0) return o;
+                var arr = new JsonArray();
+                foreach (var b in (IEnumerable)a[5]) arr.Add(HotBlock(b));
+                o["blocks"] = arr;
+                return o;
+            }
+            case "thread-switches": // thread-switches:<procThreadId>:<start>:<end>  QueryContextSwitchesInThread
+                return J(Fetch("QueryContextSwitchesInThread", "ContextSwitchInfo", 0, null, null, (ulong)A(p, 1), A(p, 2), A(p, 3)));
+            case "core-switches": // core-switches:<core>:<start>:<end>  QueryContextSwitchesInCore
+                return J(Fetch("QueryContextSwitchesInCore", "ContextSwitchInfo", 0, null, null, (uint)A(p, 1), A(p, 2), A(p, 3)));
+            case "core-at": // core-at:<procThreadId>:<t>[:<t>...]  QueryCoreForThreadAtTime
+            {
+                var arr = new JsonArray();
+                foreach (string t in p.Skip(2))
+                {
+                    var r = Call("QueryCoreForThreadAtTime", (ulong)A(p, 1), long.Parse(t, System.Globalization.CultureInfo.InvariantCulture), null);
+                    arr.Add(new JsonObject { ["t"] = long.Parse(t, System.Globalization.CultureInfo.InvariantCulture), ["hr"] = (uint)Hr(r[0]), ["core"] = Hr(r[0]) >= 0 ? (long)U(new Box(r[3]), "V") : null });
+                }
+                return arr;
+            }
+            default:
                 throw new ArgumentException("unknown section " + section);
         }
+    }
+
+    private static object P(object o, string name) => o?.GetType().GetProperty(name)?.GetValue(o) ?? o?.GetType().GetField(name)?.GetValue(o);
+
+    private static JsonNode Switch(object cs) => cs == null ? null : J(cs);
+
+    private static JsonObject HotBlock(object b)
+    {
+        object start = P(b, "Start"), end = P(b, "End");
+        object ns = P(start, "NextStart"), pe = P(end, "PrevEnd");
+        object ready = P(ns, "ReadyingEvent");
+        return new JsonObject
+        {
+            ["procThreadId"] = System.Convert.ToUInt64(P(b, "ProcThreadId")),
+            ["core"] = System.Convert.ToUInt32(P(b, "CoreId")),
+            ["startTime"] = (long)P(ns, "Time"),
+            ["startReason"] = P(ns, "Reason").ToString(),
+            ["startClipped"] = (bool)P(ns, "IsClipped"),
+            ["switchIn"] = Switch(P(ns, "SwitchIn")),
+            ["contendingReadiedSwitch"] = Switch(P(ns, "ContendingReadiedSwitch")),
+            ["readying"] = ready == null ? null : new JsonObject { ["time"] = (long)P(ready, "Time"), ["procThreadId"] = U(new Box(P(ready, "ReadyingProcThreadId")), "V") },
+            ["endTime"] = (long)P(pe, "Time"),
+            ["endReason"] = P(pe, "Reason").ToString(),
+            ["endClipped"] = (bool)P(pe, "IsClipped"),
+            ["switchOut"] = Switch(P(pe, "SwitchOut")),
+            ["readiedSwitch"] = Switch(P(pe, "ReadiedSwitch")),
+        };
     }
 
     /// <summary>QueryThreads(processId 0) returns only pid 0's threads (observed), so ask per process.</summary>

@@ -910,6 +910,93 @@ proven equal). `ApiCommandQueue.ProcessId` is a `Processes` row id, not an OS pi
 **Not covered:** PIX event stack of file I/O (no fixture has file I/O on a thread with PIX events),
 performance / efficiency % and normalized execution (T2.10), Xbox-only allocators.
 
+## Batch T (2026-11-19): critical path, CPU normalisation, comparison significance (T2.5, T2.10, T2.3, T2.16)
+
+All three PIX features are managed code in `Microsoft.PIX.TimingCaptures` (read in `.local/decomp`). pix-cli
+re-implements them over its timing SQLite atoms and proves them against PIX's own code on run-local copies;
+pix-cli never calls PIX for them.
+
+**Oracles.** `tools/probes/timing-p3s-oracle` gained parameterised sections: `hotpath:<ptid>:<start>:<end>` runs
+PIX's `Microsoft.PIX.HotPath.TryCalculatePath` (what `AnalyzeCriticalPathRequest` runs for the timeline's
+"Calculate hot path", with the selected event's thread, start and end) through reflection, and
+`thread-switches`, `core-switches`, `core-at` expose the native queries it uses. PIX's MCP server answers
+`tc_query_metric_value` (metric type `PixEventNormalizedExecution`) and `tc_compare_metric` ("welch-t").
+**Correction to batch E:** the MCP metric tree is not empty in the standalone server, it loads
+asynchronously after `tc_open_capture`; `tc_search_metrics` returns it after about a second (the oracle
+scripts poll). It lists PixEventDuration, PixGpuEventDuration, PixCounter, CpuUsage, CpuMemoryUsage /
+EventRate / LeakSize, Win32DeviceUtilization / Bandwidth; the normalized-execution metric is not listed but
+resolves by event name. Scripts: `compare_hotpath.py` (P3S), `compare_normalization.py`,
+`compare_significance.py` (MCP).
+
+**Native query semantics** (matched with the oracle): `QueryContextSwitchesInCore` / `…InThread` return
+switches with start ≤ t ≤ end. `QueryCoreForThreadAtTime(thread, t)` is decided by the thread's first switch
+at or after t (switch-out: its core; switch-in: not running, 0xFFFFFFFF); with no later switch, by its last
+switch before t (switch-in: its core). The running interval is (switch-in, switch-out]. "Previous switch only"
+agreed on 1,005 random probes but failed on the oracle capture, whose switch stream has lost switch-ins
+(two switch-outs of one thread in a row): PIX trusts the next switch.
+
+**T2.5 critical path** (`timing.hot-path`, `src/PixCli/Timing/HotPath.cs`). A line-by-line port: per-core run
+blocks from the window's switches (synthetic first / last blocks at the edges), a backtracking DFS from the
+thread's last block to its first (readied blocks continue on the readying thread's block that contains the
+ready time; else the thread's previous block and the previous same-process block on the same core), then
+gap filling (≥ 30 µs) with contention blocks (equal or higher priority thread on the core) or the readying
+thread. Failures are PIX's: E_NOTIMPL when the thread does not run at both window edges. Input: a CPU
+execution (`--execution`, the PixCpuExecution rowid, now also in `timing.executions` as `executionRowId`) or
+an explicit (thread, begin, end). Parity, block for block (thread, core, times, start / end reason, clipped,
+switch-in / switch-out / readied / contending switch ids, readying event): fixture 450 inputs / 57,151 blocks, full capture 450 / 54,917, oracle capture 300 / 58,945, X3 capture 450 / 59,611 (1,650 inputs, 592 of them PIX E_NOTIMPL failures, also equal; earlier runs added 1,025 inputs / 161,695 blocks). The oracle capture first showed one difference, which fixed the core-at rule above. Inputs: CPU event executions plus random windows anchored inside run intervals of random threads of
+random processes (paths up to hundreds of blocks with contention and readies) and arbitrary windows (mostly
+E_NOTIMPL, also equal). Only possible difference: PIX sorts a thread's blocks with an unstable sort; the port
+sorts stably (equal keys only for the idle thread, which never enters a path). CpuFrame paths on the fixture
+are short (the main thread waits on the GPU fence, readied by no thread: `uncoveredNs`).
+
+**T2.10 CPU normalisation** (`timing.normalization`, `src/PixCli/Timing/CpuNormalization.cs`).
+`Microsoft.PIX.Normalization`: model = frequency-relative for homogeneous cores (max
+`PhysicalCores.EfficiencyClass` = 0), Windows RelativePerformance for heterogeneous AMD / Intel, else
+unsupported / not identified; Windows build ≥ 15063 from CaptureData "OS Build" / "OS"; nominal MHz per
+logical processor from CaptureData "ProcessorDeliveredPerformance" (JSON, Version 1, source
+KernelProcessorPowerRundown); reference = the highest efficiency class's maximum nominal MHz (4300 MHz,
+class 0, 32 LPs on every fixture: AMD Ryzen 9 9950X3D). Delivered performance: system-process (pid 0)
+counters "CPU n Delivered Performance" (ValueSemantics=PrecedingWindowAverage, %) paired by timestamp with
+"CPU n Delivered Performance Window" (PrecedingWindowLength, µs); 215 points per LP on the fixture (about
+every 15 ms); "CPU n Relative Performance" is read only by the heterogeneous model. A point covers
+[max(previous point, end − window), end] at delivered % / 100 × nominal. Per execution: run intervals of the
+thread inside the execution (PIX's `TryBuildThreadRunIntervals` over the thread's switches between the first
+execution start and the last end, then intersected; PIX's per-event stall path when switches are
+inconsistent); normalized = Σ per LP of covered ns × performance / reference, scaled to the LP's whole run
+time; unavailable when any LP has < 95 % coverage (`incomplete-performance-coverage`, coverage still reported
+as the GUI does), no covered time (`performance-data-unavailable`), unknown LP, no execution time, or a
+capture-level reason. The metric's membership is "execution begins in the window" (the reliable range holds
+436 CpuFrames, timing.executions' fully-inside rule 435). Normalized can exceed scheduled (boost above
+nominal: ratio up to 1.18). Parity with `tc_query_metric_value`: aggregates (count, sum, min, max, average)
+over the reliable range and the whole capture for every CPU event, and every execution's own value
+(query [begin, begin]): fixture 5 events × 460 executions, full capture 5 × 539, X3 capture 5 × 289 (6,440
+executions, 30 aggregates), all equal, including 3 fixture CpuFrames PIX leaves out (1 incomplete coverage,
+2 before the first delivered-performance point); the oracle capture has no CPU PIX events (summary only).
+PIX reads points in 60 s chunks with one neighbour each side; summing chunk-clipped
+intervals equals reading the series whole, and every fixture is shorter than 60 s.
+
+**T2.3 significance** (`timing.compare`, additive). Ported `StatisticalTests.WelchPValue` (Welch t,
+Welch–Satterthwaite df, PIX's closed-form Student approximation) with MCP `TwoRangeComparison` guards
+(null p and a note under 2 samples per side; 0 / 1 for constant sides) and `RunningStat` (Welford, n − 1).
+Samples follow PIX's metric membership: execution durations beginning in the window (CPU and GPU, all
+queues) and counter samples with timestamp in the window; rows also appear for events whose executions only
+begin in a window (`presence: begins-only`). `smallSample` = PIX's Comparison view warning icon
+(0 < N ≤ 20, `SmallCountVisibilityConverter`). The GUI's own row p-value (`StatsTreeNode.Compare`) uses the
+same formula with a sum-of-squares variance and no guards, and emphasises p < 0.05 / < 0.001. Parity with
+`tc_compare_metric` for every uniquely named PixEventDuration, PixGpuEventDuration and PixCounter metric
+(left / right count, mean, stdDev, min, max, delta, percent change, p-value, note) on 9 window pairs per
+capture (halves of the reliable range, random pairs down to 2 ms): 1,480 metric comparisons on 36 window pairs, all equal.
+
+**T2.16.** PIX 2610.28 has a "Sampled Functions" comparison string but its Comparison view only builds the
+Metrics and Budgets items (`NewTimingCaptureComparisonViewModel`), so there is no PIX result. `timing.compare
+--section functions` is a labelled pix-cli derivation joining `timing.sample-tree --view functions` of both
+sides (exclusive, inclusive, share of samples with a stack).
+
+**T2.12 (not done).** The derived series (CpuMemoryUsage per allocator: one value per event, 292 HeapAlloc
+values on the oracle capture; CpuMemoryEventRate, Win32DeviceUtilization / Bandwidth and CpuUsage: 30 values
+over 3 s, about 100 ms buckets) come from native `P3SQuery*` range queries; their bucket rules are not
+established.
+
 ## Batch G (2026-11-19): performance inside a GPU capture
 
 Atoms: `gpu.timing` (G5.1), `gpu.counter-values` (G0.1 counter columns), `gpu.occupancy` (G5.2),
