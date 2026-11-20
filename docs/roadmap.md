@@ -44,6 +44,7 @@ probing runs in parallel worktrees and is merged here.
 | F | X1–X4 acquisition, G6.1–G6.4 ray tracing and work graphs (new fixtures/d3d12-rt-fixture, DXR 1.2 + work graphs on the in-box runtime) | pixtool / API / L2 | done |
 | G | G5.1 timing, G0.1 counter columns, G5.2 occupancy, G5.3 high-frequency counters, G5.4 vendor deep analysis | API | done: G0.1 counter values and G5.4 Dr. PIX verified (no permission needed); G5.1–G5.3 fixture-ready, blocked by the proven E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS (0x8ABC0076) |
 | H | D1–D10 TDR dump, G7.1 edits (O1 System Monitor done: metrics + catalog; O2 dropped: no 2610.28 surface) | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
+| N | G2.13 ISA, G4.5 live profiling, G5.2 occupancy, G5.4 plugin experiments on the AMD Radeon iGPU; G2.9 null SRV / OOB | L2 + API (`--adapter-id`) | done: AMD driver ISA verified; no GPU plugin loads on the iGPU, so plugin features are unsupported_by_adapter on both adapters; G2.9 null SRV proven never flagged, OOB left untested (no TDR-safe variant) |
 | M | G3.11 texture statistics, G3.12 texture rendering, G3.13 texture compare, G1.10 marker work, G1.8 CPU timeline / scheduler | W over PIX API bytes + L2 | done (scheduler lane absent on PC captures; replay reads are not bit-reproducible on DLSSRR-ON) |
 
 **GUI inventory (2026-11-19).** A bottom-up inventory of the 2610.28 GUI

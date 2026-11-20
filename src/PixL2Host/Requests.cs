@@ -54,5 +54,9 @@ internal static class Requests
 internal static class SessionOptions
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Apply(JsonObject request) => Session.CleanTeardown = request["cleanTeardown"]?.GetValue<bool>() ?? false;
+    public static void Apply(JsonObject request)
+    {
+        Session.CleanTeardown = request["cleanTeardown"]?.GetValue<bool>() ?? false;
+        Session.AdapterId = request["adapterId"]?.GetValue<ulong>();
+    }
 }

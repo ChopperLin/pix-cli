@@ -73,6 +73,17 @@ internal static class GpuL2
         context.Provenance["supportingSources"] = new JsonArray(
             JsonValue.Create("pix-api: queue event lists, to resolve each Global ID to its event (official)"));
 
+    /// <summary>
+    /// --adapter-id for L2 atoms: the same id the PIX API lists (gpu.replay-check adapters[].id = PIX's
+    /// adapter LUID); the host selects it as the GUI's adapter selector does. Absent = PIX's choice.
+    /// </summary>
+    public static void AdapterId(OperationContext context, JsonObject request)
+    {
+        if (context.Args.Get("adapter-id") is not { } a) return;
+        request["adapterId"] = ulong.TryParse(a, out ulong id) ? id
+            : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--adapter-id must be an integer, got '{a}'.");
+    }
+
     /// <summary>L2 supports only PIX's incompatibility override; other PIX API analysis flags have no L2 equivalent here.</summary>
     public static bool IgnoreIncompatibilities(OperationContext context)
     {

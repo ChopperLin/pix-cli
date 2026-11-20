@@ -244,6 +244,10 @@ public class ModernFixtureTests
         Assert.Equal(0ul, nullSrv["resource"]?["apiObjectId"]?.GetValue<ulong>() ?? 0ul);
         Assert.Equal("", nullSrv["apiName"]!.GetValue<string>());
         Assert.False(nullSrv["invalid"]!.GetValue<bool>());
+        // PIX's GUI marks a binding invalid exactly when the record HRESULT failed (GpuPipelineResource.IsInvalid = Hr.Failed);
+        // for the null SRV it succeeds, so PIX never flags it (batch N). PIX points every null slot at one placeholder engine resource.
+        Assert.Equal("0x00000000", nullSrv["hresult"]!.GetValue<string>());
+        Assert.Null(nullSrv["rootSignatureSource"]);
 
         // Descriptor table indexed with a constant: static without the pass, dynamic_resolved after it.
         var table = Data("gpu.bindings", "--capture", capture, "--workspace", ws, "--global-id", "13", "--gather-accessed", "true");
