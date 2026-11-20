@@ -49,7 +49,7 @@ Each row has exactly one status:
 | Layer | Families | Target | Verified |
 |---|---:|---:|---:|
 | X — acquisition | 4 | 4 | 0 |
-| G0 — GPU capture, official slice | 8 | 8 | 4 |
+| G0 — GPU capture, official slice | 8 | 8 | 8 |
 | G1 — event structure | 5 | 5 | 4 |
 | G2 — state at event | 8 | 8 | 7 |
 | G3 — resources | 8 | 8 | 7 |
@@ -60,7 +60,7 @@ Each row has exactly one status:
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **29** |
+| **Total** | **67** | **63** | **33** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -83,10 +83,10 @@ GPU/driver (see survey).
 | G0.1 | Events view (flat) | Event list with Global ID, name, queue, timing and selected counters | P / API | `save-event-list --counters --counter-groups --queue-name`; `IPixGpuCaptureQueueInfo::GetEvent` | P0 | verified (structure, `gpu.events`, both sources; API = pixtool row for row on fixture, DLSSRR-OFF 20,980 and DLSSRR-ON 20,896 events); counter columns fixture-ready (needs counter permission) |
 | G0.2 | Counters picker | Counter catalog for this capture and adapter | API / P | `IPixGpuCaptureAnalysis::GetGpuCounters` → `GetCounters` / `GetCounterGroups` (id, name, description, data type, groups); oracle: pixtool `list-counters` | P0 | verified (`gpu.counters`: fixture 3,176 counters equal pixtool's list in order minus its 4 timing columns; 30 groups; D3D pipeline statistics group = the 11 D3D12 fields; DLSSRR-OFF same catalog on this adapter; data type reads 7, undocumented) |
 | G0.3 | Screenshot | Capture-time screenshot PNG | P | `save-screenshot` | P0 | verified (`gpu.screenshot`) |
-| G0.4 | Debug layer replay | Replay validates under debug layer (pass/fail) | P / API (partial) | `run-debug-layer`; `PIX_ANALYSIS_ENABLE_DEBUG_LAYER` (no message API) | P0 | probe-lead |
-| G0.5 | Recapture region | New capture from a Global ID range | P | `recapture-region --start --end` | G0.1 | probe-lead |
-| G0.6 | Export to C++ | Standalone C++ project | P | `export-to-cpp` | P0 | probe-lead |
-| G0.7 | Replay CPU timing | Per-API CPU record time during playback | P | `perform-single-playback --time-cpu` | P0 | probe-lead |
+| G0.4 | Debug layer replay | Replay validates under debug layer (pass/fail) | P / API (partial) | `run-debug-layer`; `PIX_ANALYSIS_ENABLE_DEBUG_LAYER` (no message API; `StartAnalysis` with it throws `NotImplementedException` on 2610.28) | P0 | verified (`gpu.debug-layer`: fixture verdict `passed` = pixtool exit 0 after the debug-layer request `PIX_OP_GET_TITLE_WARNINGS`; pass/fail only, pixtool prints no messages (`messages.state = unavailable`, see G1.5); the log's one device-removed entry, reason 0x887A0007, is returned verbatim) |
+| G0.5 | Recapture region | New capture from a Global ID range | P | `recapture-region --start --end` | G0.1 | verified (`gpu.recapture`: fixture GID 2..8 → new 266,745-byte capture, 72 events / 11 GIDs; its work items minus PIX's Signals are the 7 range items in order; unknown GID → `event.not_found`, nothing written; existing `--out` refused without `--overwrite true`) |
+| G0.6 | Export to C++ | Standalone C++ project | P | `export-to-cpp` | P0 | verified (`gpu.export-cpp`: fixture → 44 files, 557,907 bytes incl. `CMakeLists.txt`, paged file list; no replay; project not compiled; license-accepting options never passed) |
+| G0.7 | Replay CPU timing | Per-API CPU record time during playback | P | `perform-single-playback --time-cpu` | P0 | verified with a user-writable engine directory (`gpu.replay-cpu-timing --pix-dir <writable copy of 2610.28>`: fixture 27 method ids × N playbacks, ms or cycles); on a standard install it is `replay.cpu_timing_not_written` (the engine writes its CSV into the read-only PIX install directory; pixtool still exits 0) |
 | G0.8 | Capture info | Capture identity, adapter, OS, producer metadata | API | `IPixGpuCaptureFileInfo`, `GetApplicationDescription`, `IPixCaptureFileConverter::GetGpuCaptureFileFormat`; migration: pixtool `upgrade-gpu-capture` (`capture.upgrade`) | P2 | verified (`gpu.info`: format, writing PIX version, device, driver, app, queues; file identity via `capture.info`) |
 
 ## G1 — event structure

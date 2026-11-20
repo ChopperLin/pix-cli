@@ -25,6 +25,7 @@ public static class ErrorCodes
     public const string ReplayIncompatibleDevice = "replay.incompatible_device";
     public const string ReplayFailed = "replay.failed";
     public const string ReplayBusy = "replay.busy";
+    public const string CpuTimingNotWritten = "replay.cpu_timing_not_written";
     public const string CaptureInvalid = "capture.invalid";
     public const string QueueNotFound = "queue.not_found";
     public const string QueueUnsupported = "queue.unsupported_by_adapter";

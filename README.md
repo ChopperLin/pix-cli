@@ -42,6 +42,10 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
+| `gpu.debug-layer` | pixtool | replay with the D3D12 debug layer: pass/fail verdict plus notable replay log entries (paged); pixtool gives no messages |
+| `gpu.recapture` | pixtool | new capture of a Global ID range (`--start`/`--end`, inclusive) written to `--out`; effectful, never overwrites without `--overwrite true` |
+| `gpu.export-cpp` | pixtool | captured frame as a standalone C++ project in a new `--out` directory; effectful; paged file list and totals |
+| `gpu.replay-cpu-timing` | pixtool | per-API CPU record time during playback (per playback + min/max/mean/median); needs a user-writable PIX engine directory (elevated, or `--pix-dir` on a writable copy of the exact build) |
 | `timing.info` | timing SQLite | capture facts, target process, PIX event threads, API queues |
 | `timing.events` | timing SQLite | per PIX event: CPU/GPU count, total/avg/min/max ns, execution vs stall |
 | `timing.executions` | timing SQLite | individual executions of one event |
