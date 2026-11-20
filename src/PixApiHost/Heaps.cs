@@ -223,17 +223,78 @@ internal static class Heaps
                 var e = PixApiExtensionsGpuCaptureTileMapping.GetEventInfo(ev);
                 return new JsonObject { ["index"] = e.Index, ["name"] = e.Name.ToString(), ["globalId"] = e.GpuId == 0xFFFFFFFF ? null : e.GpuId };
             });
+            o["definition"] = Section(() => Definition(ev));
             o["snapshot"] = Section(() =>
             {
                 var s = PixApiExtensionsGpuCaptureTileMapping.GetTileMappingsSnapshot(ev);
                 ulong tiles = s.GetTileCount();
                 ulong mapped = 0;
-                for (ulong t = 0; t < tiles; t++) if (s.GetMappedTileCount(t) > 0) mapped++;
-                return new JsonObject { ["tileCount"] = tiles, ["tilesWithMappings"] = mapped };
+                var list = new JsonArray();
+                for (ulong t = 0; t < tiles; t++)
+                {
+                    ulong m = s.GetMappedTileCount(t);
+                    if (m == 0) continue;
+                    mapped++;
+                    if (list.Count >= MaxSnapshotTiles) continue;
+                    var targets = new JsonArray();
+                    for (ulong k = 0; k < m && k < 16; k++)
+                    {
+                        var mt = PixApiExtensionsGpuCaptureTileMapping.GetMappedTileInfo(s, t, k);
+                        targets.Add(new JsonObject
+                        {
+                            ["mappedObjectId"] = (ulong)mt.GetMappedObjectId(),
+                            ["resourceCoordinate"] = StructJson.From(mt.GetResourceCoordinate()),
+                            ["heapOffsetInTiles"] = mt.GetHeapOffset(),
+                        });
+                    }
+                    list.Add(new JsonObject { ["tileIndex"] = t, ["mappedTileCount"] = m, ["mappedTo"] = targets });
+                }
+                return new JsonObject { ["tileCount"] = tiles, ["tilesWithMappings"] = mapped, ["tilesTruncated"] = (long)mapped > MaxSnapshotTiles, ["tiles"] = list };
             });
             list.Add(o);
         }
         return new JsonObject { ["eventCount"] = n, ["eventsTruncated"] = (long)n > max, ["events"] = list };
+    }
+
+    private const int MaxSnapshotTiles = 256;
+
+    /// <summary>The API parameters of an UpdateTileMappings / CopyTileMappings event; PIX's initial mappings carry none.</summary>
+    private static JsonNode? Definition(IPixTileMappingsTileMapEvent ev)
+    {
+        switch (ev.GetTileMapEventType())
+        {
+            case PIX_TILE_MAP_EVENT_TYPE.PIX_TILE_MAP_EVENT_UPDATE:
+            {
+                var d = PixApiExtensionsGpuCaptureTileMapping.GetTileMapEventDefinition<IPixTileMapEventUpdateDefinition>(ev);
+                var regions = new JsonArray();
+                for (ulong i = 0; i < d.GetResourceRegionCount() && i < 64; i++) regions.Add(StructJson.From(PixApiExtensionsGpuCaptureTileMapping.GetResourceRegion(d, i)));
+                var ranges = new JsonArray();
+                for (ulong i = 0; i < d.GetHeapRangeCount() && i < 64; i++) ranges.Add(StructJson.From(PixApiExtensionsGpuCaptureTileMapping.GetHeapRange(d, i)));
+                return new JsonObject
+                {
+                    ["resourceApiObjectId"] = Section(() => JsonValue.Create((ulong)PixApiExtensionsGpuCaptureTileMapping.GetResource(d).GetApiObjectId())),
+                    ["heapApiObjectId"] = Section(() => JsonValue.Create((ulong)PixApiExtensionsGpuCaptureTileMapping.GetHeap(d).GetApiObjectId())),
+                    ["resourceRegionCount"] = d.GetResourceRegionCount(),
+                    ["resourceRegions"] = regions,
+                    ["heapRangeCount"] = d.GetHeapRangeCount(),
+                    ["heapRanges"] = ranges,
+                };
+            }
+            case PIX_TILE_MAP_EVENT_TYPE.PIX_TILE_MAP_EVENT_COPY:
+            {
+                var d = PixApiExtensionsGpuCaptureTileMapping.GetTileMapEventDefinition<IPixTileMapEventCopyDefinition>(ev);
+                return new JsonObject
+                {
+                    ["sourceResourceApiObjectId"] = Section(() => JsonValue.Create((ulong)PixApiExtensionsGpuCaptureTileMapping.GetSourceResource(d).GetApiObjectId())),
+                    ["sourceStart"] = StructJson.From(d.GetSourceStartCoordinate()),
+                    ["destinationResourceApiObjectId"] = Section(() => JsonValue.Create((ulong)PixApiExtensionsGpuCaptureTileMapping.GetDestinationResource(d).GetApiObjectId())),
+                    ["destinationStart"] = StructJson.From(d.GetDestinationStartCoordinate()),
+                    ["regionSize"] = StructJson.From(d.GetRegionSize()),
+                };
+            }
+            default:
+                return null;
+        }
     }
 
     private static JsonNode? Section(Func<JsonNode?> f)

@@ -129,4 +129,49 @@ public class HeapAndObjectFixtureTests
         Assert.Equal("unavailable", s["residency"]!["state"]!.GetValue<string>());
         Assert.Equal(ErrorCodes.ResourceNotFound, Error("gpu.heaps", "--capture", capture, "--workspace", ws, "--heap-id", "13"));
     }
+
+    /// <summary>fixtures/d3d12-heap-fixture (README oracle): placed, aliased and reserved resources. Skipped without its capture.</summary>
+    [Fact]
+    public void HeapsMatchHeapFixture()
+    {
+        string? capture = FixtureOracleTests.FixturePath("heap-fixture-gpu.wpix");
+        if (capture == null || ApiHostRunner.Locate() == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var all = Data("pix-api", "gpu.heaps", "--capture", capture, "--workspace", ws);
+        var s = all["summary"]!;
+        Assert.Equal(2, s["heapCount"]!.GetValue<int>());
+        Assert.Equal(4, s["placedResourceCount"]!.GetValue<int>());
+        Assert.Equal(1, s["reservedResourceCount"]!.GetValue<int>());
+        Assert.True(s["placementReconciliation"]!["consistent"]!.GetValue<bool>());
+        Assert.Equal(1, s["sameOffsetGroups"]!.GetValue<int>());
+        Assert.Equal(2, s["provenOverlapPairs"]!.GetValue<long>());
+        var heaps = all["heaps"]!.AsArray().ToDictionary(h => h!["name"]!.GetValue<string>());
+        Assert.Equal(1048576, heaps["HeapFixtureBufferHeap"]!["desc"]!["SizeInBytes"]!.GetValue<long>());
+        Assert.Equal(262144, heaps["HeapFixtureTileHeap"]!["desc"]!["SizeInBytes"]!.GetValue<long>());
+
+        ulong bufferHeap = heaps["HeapFixtureBufferHeap"]!["apiObjectId"]!.GetValue<ulong>();
+        var one = Data("pix-api", "gpu.heaps", "--capture", capture, "--workspace", ws, "--heap-id", bufferHeap.ToString());
+        var placed = one["placedResources"]!["items"]!.AsArray().ToDictionary(p => p!["name"]!.GetValue<string>(), p => p!);
+        Assert.Equal(0, placed["HeapFixtureAliasA"]!["heapOffset"]!.GetValue<long>());
+        Assert.Equal(0, placed["HeapFixtureAliasB"]!["heapOffset"]!.GetValue<long>());
+        Assert.Equal(65536, placed["HeapFixtureAliasC"]!["heapOffset"]!.GetValue<long>());
+        Assert.Equal(262144, placed["HeapFixturePlacedD"]!["heapOffset"]!.GetValue<long>());
+        Assert.Equal(131072, placed["HeapFixtureAliasB"]!["certainBytes"]!.GetValue<long>());
+        ulong Id(string n) => placed[n]!["apiObjectId"]!.GetValue<ulong>();
+        var pairs = one["provenOverlaps"]!["pairs"]!.AsArray().Select(p => (p!["a"]!.GetValue<ulong>(), p["b"]!.GetValue<ulong>(), p["overlapBytes"]!.GetValue<long>())).ToHashSet();
+        Assert.Equal(new HashSet<(ulong, ulong, long)> { (Id("HeapFixtureAliasA"), Id("HeapFixtureAliasB"), 65536), (Id("HeapFixtureAliasB"), Id("HeapFixtureAliasC"), 65536) }, pairs);
+
+        // Reserved 256x256 RGBA8: 2x2 tiles of 128x128; three mapped at frame start, then UpdateTileMappings (0,1) -> heap tile 2.
+        var reserved = Assert.Single(all["reservedResources"]!.AsArray())!;
+        Assert.Equal("HeapFixtureReservedTex", reserved["name"]!.GetValue<string>());
+        Assert.Equal(4, reserved["tiling"]!["numTilesForEntireResource"]!.GetValue<int>());
+        Assert.Equal(128, reserved["tiling"]!["standardTileShapeForNonPackedMips"]!["WidthInTexels"]!.GetValue<int>());
+        var events = reserved["tileMappings"]!["events"]!.AsArray();
+        Assert.Equal(new[] { "PIX_TILE_MAP_EVENT_INITIAL_MAPPINGS", "PIX_TILE_MAP_EVENT_UPDATE" }, events.Select(e => e!["type"]!.GetValue<string>()).ToArray());
+        Assert.Equal(3, events[0]!["snapshot"]!["tilesWithMappings"]!.GetValue<int>());
+        var update = events[1]!;
+        Assert.Equal("UpdateTileMappings", update["event"]!["name"]!.GetValue<string>());
+        Assert.Equal(1, update["definition"]!["resourceRegions"]![0]!["StartCoordinate"]!["Y"]!.GetValue<int>());
+        Assert.Equal(2, update["definition"]!["heapRanges"]![0]!["StartOffset"]!.GetValue<int>());
+    }
 }
