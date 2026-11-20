@@ -59,12 +59,12 @@ Each row has exactly one status:
 | G4 — geometry and shader execution | 7 | 7 | 7 |
 | G5 — performance inside a GPU capture | 6 | 6 | 2 |
 | G6 — ray tracing and work graphs | 5 | 5 | 5 |
-| G7 — editing and visualizers | 3 | 2 | 1 |
+| G7 — editing and visualizers | 3 | 1 | 1 |
 | S — shader analysis document | 1 | 1 | 1 |
 | T — timing capture | 39 | 38 | 37 |
 | D — TDR/DRED dump | 10 | 10 | 0 |
 | O — other documents and live tools | 4 | 1 | 1 |
-| **Total** | **126** | **121** | **105** |
+| **Total** | **126** | **120** | **105** |
 
 Before the GUI inventory the ledger read 56 / 63; batches I, J1 and J2 (2026-11-20) took it to 75 / 117, batches K, L, M and T to 90 / 121, batches N, O, P and Q to 105 / 121. "Verified, partial" rows count as verified; their
 missing GUI fields are now separate rows (see [GUI inventory](gui-inventory.md), field-level gaps).
@@ -188,7 +188,7 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact / action | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G7.1 | Shader / PSO edits (Mods) | Apply an edit and replay; mutating, needs a user decision | L2 | `DefineModRequest`, `ApplyModRequest` | G2.6 | pending |
+| G7.1 | Shader / PSO edits (Mods) | Apply an edit and replay; mutating, needs a user decision | L2 | `DefineModRequest`, `ApplyModRequest` | G2.6 | not a target (user decision 2026-11-20: pix-cli stays read-only; edits mutate replay state. Reopen on request) |
 | G7.2 | Custom visualizers | Interactive HLSL visualizers | — | — | — | not a target |
 | G7.3 | Exports: BVH, all shaders, full PDB, whole-resource DDS | Artifact exports (effectful) | L2 | `PIX_OP_EXPORT_BVH`, `PIX_OP_SAVE_ALL_SHADERS`, full-PDB generation; DDS is ours over G3.3 | G3.3, G6.1, G2.6 | verified, partial (`gpu.export-dds`: checker texture after GID 6 → 16,532-byte DDS (DX10 header, R8G8B8A8_UNORM), every sampled texel = the oracle pattern; writes only --out. PIX's own exports terminal on 2610.28 / RTX 5080: PIX_OP_EXPORT_BVH E_NOINTERFACE (also after viewing the AS), PIX_OP_SAVE_ALL_SHADERS cancelled by PIX (no GUI caller), full PDB = GUI shader edit (G7.1); see survey) |
 

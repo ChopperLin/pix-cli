@@ -115,7 +115,7 @@ P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 m
 
 ## Open decisions
 
-- **G7.1 (shader/PSO edits):** these mutate replay state. In scope for parity, or read-only only?
+- **G7.1 (shader/PSO edits):** decided 2026-11-20: out of scope for now, pix-cli stays read-only (row is `not a target`).
 - **Acquisition (X):** NSightAnalyzer excluded acquisition; here it is in scope because pixtool
   already provides it. Confirm.
 - **Language/runtime:** C#/.NET 8 matches PIX's own runtime (`net8.0-windows`), so the L2 host can
