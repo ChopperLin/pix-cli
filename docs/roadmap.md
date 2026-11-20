@@ -43,7 +43,22 @@ probing runs in parallel worktrees and is merged here.
 | E | T1.4 thread lanes, T1.5 sample tree, T1.6 file IO, T1.7 memory, T2.1–T2.3 range/metrics/compare | timing SQLite (undocumented PixStorage virtual tables) | done (T1.7 partial; X3 launch path) |
 | F | X1–X4 acquisition, G6.1–G6.4 ray tracing and work graphs (new fixtures/d3d12-rt-fixture, DXR 1.2 + work graphs on the in-box runtime) | pixtool / API / L2 | done |
 | G | G5.1 timing, G0.1 counter columns, G5.2 occupancy, G5.3 high-frequency counters, G5.4 vendor deep analysis | API | done: G0.1 counter values and G5.4 Dr. PIX verified (no permission needed); G5.1–G5.3 fixture-ready, blocked by the proven E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS (0x8ABC0076) |
-| H | D1 TDR dump, O2 vendor traces, G7.1 edits (O1 System Monitor done: metrics + catalog) | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
+| H | D1–D10 TDR dump, G7.1 edits (O1 System Monitor done: metrics + catalog; O2 dropped: no 2610.28 surface) | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
+
+**GUI inventory (2026-11-19).** A bottom-up inventory of the 2610.28 GUI
+([gui-inventory.md](gui-inventory.md)) added 55 rows: the ledger went from 56 / 63 to 56 / 117.
+Order for the new rows: inventory → probing → fill, ranked by value for localising a bug in a game
+frame, and closed on the game capture as well as the fixtures.
+
+Proposed next batches (awaiting confirmation):
+
+| Batch | Rows | Source | Why first |
+|---|---|---|---|
+| I | G2.9 per-binding flags and states, G2.12 root constants, G2.11 state view, G3.9 engine resource history, G2.14 shader symbols | L2 (parsers partly in place) | Highest value for game bugs (wrong binding, wrong state, missing barrier), low–medium cost |
+| J | T0.3 capture health, T0.4, T1.10 markers, T1.12 event attribution, T2.6 call graph, T2.7 function details, T2.8 wait analysis, T2.9 CPU usage, T2.11 inclusive / exclusive, T1.8 / T1.9 GPU work and CPU↔GPU link, T1.11 VSync, T1.14 leak pairing, T1.16 API objects | timing SQLite + W, PIX MCP oracle | Independent of batch I; mostly easy, oracle already wired |
+| K | "modern" GPU fixture: DXIL SM 6.6 bindless, ExecuteIndirect, two queues with fences, enhanced barriers, MS / AS, GS / tessellation | fixture | Prerequisite for L; settles the DXIL debugger question (G4.3) |
+| L | G2.10 accessed resources, G2.13 IL / ISA, G3.10 + G1.6 buffer formatting and ExecuteIndirect, G1.7 fence edges, G1.8 CPU / scheduler contexts, G4.6 / G4.7 debugger stages and panes, G4.2 PS / MS output | API + L2 + W | Needs K's fixture |
+| Later | T2.5 hot path, T2.10 normalisation, T1.18 DirectStorage (hard); G0.9, G1.9, G5.6, G6.5, G7.3, S1, X5, T1.13, T1.15, T1.17, T1.19, T2.12–T2.16 (low value) | — | — |
 
 **DAG rules for every batch.** An atom lives in its own files (host handler + CLI operation +
 test); shared registries (`MetaOperations`, `ErrorCodes`, host request switch, matrix summary
