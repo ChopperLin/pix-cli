@@ -90,6 +90,11 @@ internal sealed class TimingInfoOperation : IOperation
             ["targetProcess"] = processes.Where(p => TimingCommon.L(p["ProcessId"]) == targetPid)
                 .Select(p => (JsonNode)new JsonObject { ["pid"] = targetPid, ["image"] = TimingDatabase.ToJson(p["name"]) }).FirstOrDefault(),
             ["processCount"] = processes.Count,
+            ["threadCount"] = db.Scalar<long>("select count(*) from Threads"),
+            ["coreCount"] = db.Scalar<long>("select count(*) from Cores"),
+            ["physicalCoreCount"] = db.Scalar<long>("select count(*) from PhysicalCores"),
+            ["inventory"] = "Process, thread and core lists: timing.inventory --view processes | threads | cores.",
+            ["health"] = TimingHealth.Summary(db),
             ["pixEventThreads"] = new JsonArray(threads.Select(t =>
             {
                 long packed = TimingCommon.L(t["ProcThreadId"]);

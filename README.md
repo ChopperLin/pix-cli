@@ -73,6 +73,13 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `timing.resolve-symbols` | PIX API | resolve callstack symbols on a run-local copy and write the symbolised capture to `--out` (effectful) |
 | `timing.file-io` | timing SQLite | file I/O lane: devices, operations, per-file totals |
 | `timing.memory` | timing SQLite | CPU allocators and raw alloc/free events |
+| `timing.health` | timing SQLite | Capture Details (OS, CPU, GPU, PIX version, options) and data health: lost ETW events, dropped data per family and lane, messages; complete/incomplete verdict |
+| `timing.inventory` | timing SQLite | processes, threads (all counts, priority and affinity history), cores (physical core, efficiency class) |
+| `timing.markers` | timing SQLite | PIX marker names and CPU / GPU marker instances (sub-type Standard / GpuBegin / GpuEnd) |
+| `timing.gpu-work` | timing SQLite | API queues, ExecuteCommandLists executions with command lists, GPU work items, D3D API markers and their GPU work |
+| `timing.cpu-gpu-links` | timing SQLite | each GPU PIX event execution with its CPU begin / end markers (thread, CPU time, latency) |
+| `timing.custom-data` | timing SQLite | custom data lanes (VSync per monitor), custom executions, GPU frame records |
+| `timing.api-objects` | timing SQLite | D3D12 objects: type, names, lifetime, size, GPU VA, resource / heap / descriptor-heap fields |
 | `timing.capture` | pixtool | launch an app and take a timing capture with options (effectful: starts `--exe`, writes `--out`) |
 | `timing.range` | wrapper | range details: events, thread lanes, samples, file I/O, allocations, counters of one window |
 | `timing.metrics` | wrapper | count/min/max/mean/percentiles/histogram of a counter or a PIX event's durations |
