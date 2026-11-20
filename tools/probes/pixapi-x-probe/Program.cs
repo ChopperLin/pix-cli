@@ -98,6 +98,7 @@ internal static class Program
             if (mode == "trace") Trace(analysis, ev, a, result);
             else if (mode == "profile") Profile(analysis, ev, doc, a, result);
             else if (mode == "counters") CountersMode(analysis, ev, result);
+            else if (mode == "rootconst") RootConstMode(doc, ev, result);
         }
         finally
         {
@@ -105,6 +106,34 @@ internal static class Program
             try { analysis.StopAnalysis(); } catch (COMException) { }
             try { analysis.Disconnect(); } catch (COMException) { }
         }
+    }
+
+    /// <summary>
+    /// Batch I (G2.12, rule 1): does IPixRootConstants::GetValue answer once an analysis is running?
+    /// (The static document answers E_INVALIDARG for every index.)
+    /// </summary>
+    private static unsafe void RootConstMode(IPixGpuCaptureDocument doc, PIX_EVENT_INFO ev, JsonObject result)
+    {
+        var state = PixApiExtensionsGpuCapture.GetProgramState(doc, ref ev);
+        var pipeline = Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetGpuProgram<IPixGenericPipeline>(state);
+        var views = Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetResourceViews(pipeline);
+        Guid viewIid = typeof(IPixResourceView).GUID;
+        var arr = new JsonArray();
+        for (uint i = 0; i < views.GetCount(); i++)
+        {
+            views.GetView(i, &viewIid, out object viewObj);
+            if (viewObj is not IPixRootConstants rc) continue;
+            var desc = Microsoft.PIX.Extension.GpuCapture.Resources.PixApiExtensionsGpuCaptureResources.GetRootConstantsDesc(rc);
+            var vals = new JsonArray();
+            for (uint k = 0; k < Math.Max(1u, desc.Num32BitValues); k++)
+            {
+                uint v = 0;
+                try { rc.GetValue(k, ref v); vals.Add(v); }
+                catch (Exception ex) { vals.Add($"0x{ex.HResult:X8} {ex.GetType().Name}"); }
+            }
+            arr.Add(new JsonObject { ["slot"] = i, ["register"] = desc.ShaderRegister, ["num32BitValues"] = desc.Num32BitValues, ["values"] = vals });
+        }
+        result["rootConstants"] = arr;
     }
 
     private static PIX_EVENT_INFO FindEvent(IPixGpuCaptureDocument doc, uint gid, out string queueName)

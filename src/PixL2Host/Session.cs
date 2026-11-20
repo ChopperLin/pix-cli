@@ -79,6 +79,9 @@ internal sealed class Session : IDisposable
         Trace($"end {key} ({sw.ElapsedMilliseconds} ms)");
     }
 
+    /// <summary>Bounded call on PIX's dispatcher, for reads of document state (event data, work collection).</summary>
+    public T OnUi<T>(Func<T> f, string what) => Ui(f, what);
+
     private T Ui<T>(Func<T> f, string what)
     {
         var op = app!.Dispatcher.InvokeAsync(f);

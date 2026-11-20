@@ -36,6 +36,11 @@ internal static class Requests
             "gpu.acceleration-structure" => AccelerationStructure.Run(capture, request, timeout, ignore, lockMs),
             "gpu.dxr-invocations" => DxrInvocations.Run(capture, request, timeout, ignore, lockMs),
             "gpu.work-graph-nodes" => WorkGraphNodes.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.bindings" => Bindings.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.root-constants" => RootConstants.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.d3d-state" => D3DState.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.resource-states" => ResourceStates.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.shader-symbols" => ShaderSymbols.Run(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }

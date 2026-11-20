@@ -23,6 +23,7 @@ internal sealed class ActiveResources
     public PixRaytracingPipelineStageCounts? RaytracingStageCounts { get; private init; }
     public PixWorkGraphsNode[] WorkGraphNodes { get; private init; } = Array.Empty<PixWorkGraphsNode>();
     public int OutOfBoundsCount { get; private init; }
+    public PixOutOfBoundsAccess[] OutOfBounds { get; private init; } = Array.Empty<PixOutOfBoundsAccess>();
     public int BlobBytes { get; private init; }
 
     public static ActiveResources Get(Session session, uint globalId, PixPipelineStage stage)
@@ -36,6 +37,7 @@ internal sealed class ActiveResources
         if (n > 0 && !p.ParseStructArray(bindPoints)) throw Shape("bind points", blob);
         PixRaytracingPipelineStageCounts? counts = null;
         int oob = 0;
+        var oobAccesses = Array.Empty<PixOutOfBoundsAccess>();
         var nodes = Array.Empty<PixWorkGraphsNode>();
         if (p.BytesRemaining > 0)
         {
@@ -45,7 +47,8 @@ internal sealed class ActiveResources
         if (p.BytesRemaining > 0)
         {
             if (!p.ParseStruct<int>(out oob) || oob < 0) throw Shape("out-of-bounds count", blob);
-            if (oob > 0 && !p.ParseStructArray(new PixOutOfBoundsAccess[oob])) throw Shape("out-of-bounds accesses", blob);
+            oobAccesses = new PixOutOfBoundsAccess[oob];
+            if (oob > 0 && !p.ParseStructArray(oobAccesses)) throw Shape("out-of-bounds accesses", blob);
         }
         if (p.BytesRemaining > 0)
         {
@@ -55,7 +58,7 @@ internal sealed class ActiveResources
         }
         if (p.BytesRemaining != 0)
             throw new HostException("l2.unexpected_shape", $"Active resource list is {blob.Length} bytes; {p.BytesRemaining} bytes remain after the parsed layout.");
-        return new ActiveResources { BindPoints = bindPoints, RaytracingStageCounts = counts, WorkGraphNodes = nodes, OutOfBoundsCount = oob, BlobBytes = blob.Length };
+        return new ActiveResources { BindPoints = bindPoints, RaytracingStageCounts = counts, WorkGraphNodes = nodes, OutOfBoundsCount = oob, OutOfBounds = oobAccesses, BlobBytes = blob.Length };
     }
 
     /// <summary>
