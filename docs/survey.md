@@ -1533,3 +1533,107 @@ requested by exact name and missing from pixtool's CSV is `counter.not_collected
 plugin-failure line. The test fails with those precise states (no retry) and compares
 `CTAs Completed` exactly only at draws / dispatches (presence elsewhere).
 
+## Batch R (2026-11-20): TDR / DX dump document (D1–D10)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`). Static reads only: no replay, no analysis lock.
+
+**Sources.** PIX 2610.28 ships `DxDmp.exe` (file version 1.0.2610.28001, a .NET apphost with
+`DxDmp.dll`, `DxDmp.Core.dll`, `DxDmp.Core.Pix.dll`, all the same build), a documented CLI with one
+command per PIX-UI dump section, `--output json`, `--full`, `--offset/--limit`, and an agent kit in
+`Tools\DxDmp\agent-kit` (skill + knowledge base; read for semantics, not copied). Per rule 1 it is
+the product source, a new official tier **DX** (provenance `source: dxdmp`, `provenance.dxdmp` with
+the four files' versions; any other build fails closed with `host.not_admitted`, a missing file with
+`dxdmp.missing`). The PIX API document (`IPixFactory::OpenDxDumpFileDocument` →
+`IPixDxDumpFileDocument`, headers `PixApiDxDumpFile*.h`, C# `PixApiExtensionsDxDumpFile`) is the
+independent oracle: pix-api-host request `dxdump.document` (same host conventions: one request per
+process, absolute path, `--expect-build`). DxDmp itself loads pixapi.dll / WinPixEngineHostDll.dll
+in-process (its error path prints native stack frames of both to stderr), so the two share PIX's
+parser; their JSON / object shapes are produced separately. Neither started a `WinPixEngineHost`
+process; every DxDmp run took 110–310 ms.
+
+**Fixture.** `.local/fixtures/dxdmp/WinPixEngineHost-2026-11-20-07-18-48.dxdmp`, 9,592 B, SHA-256
+321a6b4f…73619: a WER `D3DDeviceErrorDxDmp` written when a PIX replay of `fixtures/d3d12-fixture` hung
+on the RTX 5080 (driver 32.0.16.1742). The header starts `mDpG` + u32 1 (empirical; `capture.info` now
+reports kind `dx-dump`, and dump atoms refuse other kinds). Every atom copies the dump into its run
+directory, re-hashes the copy after DxDmp ran (`provenance.dumpCopy.unchangedAfterRun`) and checks the
+caller's file; the fixture hash was unchanged after all runs.
+
+**What each section showed** (atoms `dump.*`, paged where DxDmp lists):
+
+- **Summary (D1, `dump.summary`)**: crash type `hang`, bucket "Device Hang (TDR)",
+  `D3D12_DEVICE_ERROR_DEVICE_HUNG`, application "PIX" 0.0.0.0, adapter RTX 5080 / 0x10DE / 0x2C02,
+  fidelity "NoOverhead overhead, NotSupported driver -- Minimal dump", driver blob `absent` (hResult
+  0x80070057, UMD / KMD blob 0 B). Brief and detailed text equal the API's `GetBriefSummary` /
+  `GetDetailedSummary`; bucket, error code, GUID, version and creation time equal the API.
+  `documentationLink` is "" in DxDmp and a null pointer in the API: reported null.
+- **Content map**: DRED absent, Page Faults absent, Shader Waves absent, Resources "12 resources",
+  API Objects "68 objects", Queues / Events **unknown** (present false), GPU State absent, GPU Status
+  absent, Application Blobs absent, D3D12 Journal "4 entries".
+- **Journal (`dump.journal`)**: 4 entries (2× 0xC000000D "Escape", 2× 0x80070002
+  "D3DShaderCacheRegistration: Registry Error", thread 41156); DxDmp calls the code `category`; equal
+  to the API's `GetD3DJournalEntries` (code, message, thread, tick count).
+- **Resources (D6, `dump.resources`)**: 12, in the same order as the API resource collection, with
+  equal names, GPU VA, size, dimension and format. Named: FixtureConstants (256 B buffer),
+  FixtureOffscreenRT, FixtureBackBuffer1, FixtureTriangleVB (60 B), FixtureCheckerTex (64×64 RGBA8 in
+  the API desc), FixtureDepth (D32_FLOAT), FixtureComputeOut, all names from main.cpp; 5 unnamed
+  buffers (PIX replay internals). Textures carry VA 0 and size 0 in both sources (reported
+  `addressRange: absent`, not 0); DxDmp's `state` is "" for all (reported null). `--address
+  0x925A010` resolves to FixtureConstants; DxDmp then sets `isFaultingResource: true` on the match
+  although nothing faulted (false in the unfiltered list), so the flag means "covers the queried
+  address" there and the atom says so. No resource events: the API's `GetEvents` returns an empty
+  collection for every resource and DxDmp has no event field, so the "resource event timeline" half of
+  D6 has neither content nor a DxDmp path.
+- **API objects (D7, `dump.api-objects`)**: 68 = API; ids 0–67 equal the API's `GetApiObjectId`,
+  types equal (`COMMAND_QUEUE` ↔ `PIX_API_OBJECT_TYPE_COMMAND_QUEUE`). Fixture names: FixtureAllocator,
+  FixtureTrianglePSO / FixtureComputePSO (STATE_OBJECT), FixtureRootSignature, FixtureFence plus the 7
+  resources. Absent under main.cpp names because the replay creates its own objects: FixtureDevice
+  ("PIX D3D12 Replay Device"), FixtureDirectQueue ("PIX D3D12 Replay Queue", plus a compute replay
+  queue), FixtureCommandList, the three descriptor heaps, FixtureBackBuffer0, FixtureCheckerUpload.
+- **File details (D9, `dump.file-details`)**: file metadata, application, device config (Flags
+  1073742080 = 0x40000100: `SHADER_INSTRUMENTATION_ENABLED` plus bit 0x40000000, which SDK 10.0.26100
+  does not name; no debug layer, GBV or DRED flags; SDK version 620; 1 experimental feature), driver
+  config NO_OVERHEAD (0x1), feature caps (supported by OS, tier `notSupported` = API
+  `D3D12_DUMP_FILE_DRIVER_TIER_NOT_SUPPORTED`), adapter (driver "32.0.16.1742" = the API's u64
+  9007199255791310 read as four 16-bit fields; budgets equal), OS 10.0.26100 Workstation, CPU (Ryzen
+  9 9950X3D, 16 / 32), memory (DDR5 4800). DxDmp omits fields the API has: OS update build revision
+  (9457), CPU vendor / family strings, adapter preemption granularities.
+- **Absent sections**: `dump.page-faults`, `dump.waves`, `dump.blobs`, `dump.dred`, `dump.gpu-state`
+  (tables and status), `dump.shader` → `state: absent`, items / total null. `dump.queues` and
+  `dump.events` → `unknown`. `dump.blobs --out-dir` writes nothing and does not create the directory.
+
+**Absent vs empty (rule 9).** DxDmp answers `{"items": [], "totalCount": 0}` for page-faults, waves,
+queues, events and blobs whether the section is absent, unknown or truly empty; `summary` prints
+`waveCount: 0`, `faultingWaveCount: 0` for the absent waves and `queueCount: null` for unknown queues;
+`events --queue 5` answers `[]` for a queue that does not exist; `shader` and `shader-fault-locations`
+print a plain sentence ("No shader wave data is available…") with exit 0 even under `--output json`.
+pix-cli classifies every section from the summary content map (`DumpSection`): `absent`
+(availability "absent"), `parse_failed` ("parse-failed", the agent kit's corrupt-driver-blob case),
+`present` / `empty` (present, using DxDmp's unfiltered count; a filtered query never turns a present
+section into empty), `unknown` (anything else, including "unknown" with an empty list; a non-empty
+list overrides it with warning `dump.content_map_disagrees`). Only present and empty sections carry
+totals and items; the others keep DxDmp's empty answer as `dxdmpReturned` evidence. A content-map
+count that differs from DxDmp's total is warning `dump.count_mismatch`. DxDmp's "(unnamed)"
+placeholder becomes name null (the API returns null for some unnamed objects and "" for others); the
+shown text stays in `nameAsShown`. The PIX API is not a better presence oracle: driver-blob sections
+fail with 0x8ABC0006 (PixErrorCode `E_PIX_GPU_PLUGIN_NOT_FOUND`: queues, page faults, GPU state
+tables, waves; shader debugging capabilities NONE), but application blobs return an empty collection
+and DRED returns version `D3D12_DRED_VERSION_1_3` with 0 breadcrumb nodes and page-fault VA 0, i.e.
+absent looks like empty there. A truncated file fails `capture.invalid` with `E_PIX_DUMP_TRUNCATED`
+(0x8ABC0062); 0x8ABC0063 is `E_PIX_DUMP_CORRUPT`.
+
+**Identity.** Every result carries `dumpKey` (SHA-256, bytes, PIX build, DxDmp file version). API
+objects are keyed by DxDmp's id (= API object id). DxDmp gives a resource no object id; a resource is
+(dumpKey, list index, name). The API's resource collection reports ids such as 2328465095024 that do
+not match the API-object collection's ids (56–67) for the same names, so no join by id was made.
+
+**Open gaps.** D2–D5, D8 and D10 are `fixture-ready`: their atoms exist and their absent / unknown
+path is verified, but this dump has no content for them. A rich dump needs a driver that implements
+D3D12 dump collection (tier 1 / 2, MEDIUM / HIGH overhead or individual content options) or DRED
+enabled before the hang (DRED is runtime data, independent of the driver tier); this RTX 5080 driver
+reports tier NotSupported. Not offered by DxDmp and so not in the atoms: wave lanes and variables (D4
+autos), resource event timelines and allocations near a fault (D3 / D6), per-queue hardware statuses
+beyond what `queues` prints (shape unknown: no queue in the fixture). The PIX API exposes those
+(`IPixShaderWave::GetLanes / GetVariables`, `IPixPostmortemResourceEvent`,
+`IPixPostmortemQueueInfo::GetHardwareStatus`) and is the next tier once a rich fixture shows DxDmp
+lacks them. DxDmp's queues, events, waves, page-faults, gpu-state and shader JSON is passed through
+unchanged until a fixture shows its shape.

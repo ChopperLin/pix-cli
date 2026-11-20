@@ -67,6 +67,11 @@ public static class ErrorCodes
     public const string CounterNotFound = "counter.not_found";
     public const string ExperimentNotFound = "experiment.not_found";
     public const string TextureMismatch = "texture.mismatch";
+    public const string DxDmpMissing = "dxdmp.missing";
+    public const string DxDmpTimeout = "dxdmp.timeout";
+    public const string DxDmpFailed = "dxdmp.failed";
+    public const string DxDmpUnparseableOutput = "dxdmp.unparseable_output";
+    public const string DumpWaveNotFound = "dump.wave_not_found";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

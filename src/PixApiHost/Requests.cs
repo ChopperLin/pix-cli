@@ -29,6 +29,8 @@ internal static class Requests
 
         var timings = new JsonObject();
         var sw = Stopwatch.StartNew();
+        // DX dump documents (.dxdmp): static read, no GPU capture format check, no analysis.
+        if (op == "dxdump.document") return DxDump.Get(capture, request);
         var factory = PixApiExtensions.PixCreateFactory<IPixFactory>();
         if (op.StartsWith("timing.", StringComparison.Ordinal)) return TimingSymbols.Execute(factory, op, capture, request, timings);
         string format = CheckFormat(factory, capture);
@@ -278,7 +280,7 @@ internal static class Requests
     }
 
     /// <summary>PIX_RESOURCE_DESC is a tagged union holding a pointer owned by the resource object.</summary>
-    private static unsafe JsonNode? ResourceDesc(IPixD3D12Resource r)
+    internal static unsafe JsonNode? ResourceDesc(IPixD3D12Resource r)
     {
         var d = r.GetResourceDesc();
         if (d.Type == PIX_RESOURCE_DESC_TYPE.PIX_RESOURCE_DESC_TYPE_DESC2 && d.Anonymous.Desc2 != null)

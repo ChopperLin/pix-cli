@@ -164,7 +164,7 @@ internal static class DrPix
         return o;
     }
 
-    private static JsonNode? Value(PIX_VALUE v) => v.ValueType switch
+    internal static JsonNode? Value(PIX_VALUE v) => v.ValueType switch
     {
         PIX_VALUE_TYPE.PIX_VALUE_NUMERIC => PerfGate.NumericValue(v.Value.ValueNumeric.Bits, (uint)v.Value.ValueNumeric.FormatSpecifier),
         PIX_VALUE_TYPE.PIX_VALUE_STRING => new JsonObject { ["kind"] = "string", ["value"] = v.Value.ValueString.ToString() },

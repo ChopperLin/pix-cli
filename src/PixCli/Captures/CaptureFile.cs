@@ -12,6 +12,7 @@ public enum CaptureKind
     SqliteCapture,    // timing capture, instruction trace or GPU trace capture
     LegacyTimingCapture,
     Zip,
+    DxDump,           // 'mDpG' tag: D3D12 DirectX dump (.dxdmp), e.g. a WER D3DDeviceErrorDxDmp
     Unknown,
 }
 
@@ -19,6 +20,8 @@ public enum CaptureKind
 public sealed class CaptureFile
 {
     private static readonly byte[] GpuCaptureTag = "GFXA"u8.ToArray();
+    // Empirical (2026-11-20): the WER/runtime DX dump fixture starts with "mDpG" + uint32 version 1.
+    private static readonly byte[] DxDumpTag = "mDpG"u8.ToArray();
     private static readonly byte[] SqliteHeader = Encoding.ASCII.GetBytes("SQLite format 3\0");
     private const uint LegacyTimingTag = 0x14129209;
     private const uint ZipTag = 0x04034B50;
@@ -48,6 +51,7 @@ public sealed class CaptureFile
         CaptureKind.SqliteCapture => "sqlite-capture",
         CaptureKind.LegacyTimingCapture => "legacy-timing-capture",
         CaptureKind.Zip => "zip",
+        CaptureKind.DxDump => "dx-dump",
         _ => "unknown",
     };
 
@@ -90,6 +94,7 @@ public sealed class CaptureFile
     {
         if (head.Length >= 4 && head[..4].SequenceEqual(GpuCaptureTag)) return CaptureKind.GpuCapture;
         if (head.Length >= 16 && head[..16].SequenceEqual(SqliteHeader)) return CaptureKind.SqliteCapture;
+        if (head.Length >= 4 && head[..4].SequenceEqual(DxDumpTag)) return CaptureKind.DxDump;
         if (head.Length >= 4)
         {
             uint tag = BitConverter.ToUInt32(head[..4]);
@@ -104,7 +109,7 @@ public sealed class CaptureFile
         if (Kind == expected) return;
         throw new PixCliException(ErrorCodes.CaptureWrongKind,
             $"{operation} needs a {KindName(expected)}, but {Path} is a {KindName(Kind)}.",
-            PixCliException.RecoveryAction("use_matching_operation", "Run `pix-cli capture.info --capture <path>` to see the kind, then use gpu.* or timing.* accordingly."));
+            PixCliException.RecoveryAction("use_matching_operation", "Run `pix-cli capture.info --capture <path>` to see the kind, then use gpu.*, timing.* or dump.* accordingly."));
     }
 
     /// <summary>

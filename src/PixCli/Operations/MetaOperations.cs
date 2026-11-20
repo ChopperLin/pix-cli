@@ -117,6 +117,19 @@ public static class OperationCatalog
         new GpuAccessedResourcesOperation(),
         new GpuFenceEdgesOperation(),
         new GpuIndirectArgsOperation(),
+        new DumpSummaryOperation(),
+        new DumpDredOperation(),
+        new DumpQueuesOperation(),
+        new DumpEventsOperation(),
+        new DumpPageFaultsOperation(),
+        new DumpWavesOperation(),
+        new DumpShaderOperation(),
+        new DumpResourcesOperation(),
+        new DumpApiObjectsOperation(),
+        new DumpGpuStateOperation(),
+        new DumpFileDetailsOperation(),
+        new DumpJournalOperation(),
+        new DumpBlobsOperation(),
     };
 
     public static IOperation? Find(string name) =>
