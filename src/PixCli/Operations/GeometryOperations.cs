@@ -104,10 +104,18 @@ internal sealed class GpuShaderOutputOperation : IOperation
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var ev = DrawTarget.Resolve(context, run, out uint gid);
         GpuL2.LabelEventSource(context);
-        var data = GpuL2.Request(context, run, "shader-output", new JsonObject
+        JsonObject data;
+        try
         {
-            ["op"] = "gpu.shader-output", ["globalId"] = gid, ["stage"] = stage, ["maxVertices"] = max, ["ignoreIncompatibilities"] = ignore,
-        });
+            data = GpuL2.Request(context, run, "shader-output", new JsonObject
+            {
+                ["op"] = "gpu.shader-output", ["globalId"] = gid, ["stage"] = stage, ["maxVertices"] = max, ["ignoreIncompatibilities"] = ignore,
+            });
+        }
+        catch (PixCliException ex) when (ex.Code == ErrorCodes.L2RequestFailed && Refusal(stage, ex.Details?["hostError"]?["details"]?["hresult"]?.GetValue<string>()) is { } why)
+        {
+            throw new PixCliException(ErrorCodes.FeatureUnsupportedByPix, why, null, ex.Details);
+        }
         return new JsonObject
         {
             ["event"] = ev,
@@ -117,4 +125,19 @@ internal sealed class GpuShaderOutputOperation : IOperation
             ["session"] = data["session"]?.DeepClone(),
         };
     }
+
+    /// <summary>
+    /// PIX 2610.28's own limits, observed on fixtures/d3d12-modern-fixture: the engine refuses GS/HS/DS
+    /// output (E_PIX_NOT_SUPPORT_HS_DS_GS, "not supported yet") and patch-list VS input
+    /// (E_PIX_UNSUPPORTED_PRIMITIVE_TYPE); for PS and AS it answers E_UNEXPECTED, and the GUI never
+    /// asks: GpuResourceManager synthesises a Shader Output binding only for VS, GS and MS shaders (plus
+    /// IA when a vertex buffer is bound), never for PS, AS, HS or DS.
+    /// </summary>
+    internal static string? Refusal(string stage, string? hresult) => (stage, hresult) switch
+    {
+        (_, "0x8ABC003A") => $"PIX 2610.28 does not fetch {stage} output: E_PIX_NOT_SUPPORT_HS_DS_GS (\"Fetching shader output for tesselation or geometry shaders is not supported yet\").",
+        (_, "0x8ABC002E") => $"PIX 2610.28 does not fetch {stage} output for this draw's primitive type: E_PIX_UNSUPPORTED_PRIMITIVE_TYPE (e.g. patch lists feeding tessellation).",
+        ("PS" or "AS", "0x8000FFFF") => $"PIX 2610.28 has no {stage} shader output: its GUI offers Shader Output only for VS, GS and MS (and the IA stage), and the engine answers E_UNEXPECTED for {stage}.",
+        _ => null,
+    };
 }
