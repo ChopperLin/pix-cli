@@ -164,8 +164,17 @@ public class FixtureOracleTests
 {
     internal static string? FixturePath(string name) => Fixture(name);
 
+    /// <summary>
+    /// PIX_CLI_FIXTURES (a directory) wins, so agent worktrees read the main checkout's fixtures by
+    /// absolute path; never link .local into a worktree (removing the worktree deletes the target).
+    /// </summary>
     private static string? Fixture(string name)
     {
+        if (Environment.GetEnvironmentVariable("PIX_CLI_FIXTURES") is { Length: > 0 } root)
+        {
+            string e = Path.Combine(root, name);
+            return File.Exists(e) ? e : null;
+        }
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
             if (File.Exists(Path.Combine(dir.FullName, "PixCli.slnx")))
