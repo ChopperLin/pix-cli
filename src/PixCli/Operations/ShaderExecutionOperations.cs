@@ -336,6 +336,7 @@ internal sealed class GpuShaderExceptionsOperation : IOperation
             ["timings"] = data["timings"]?.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
             ["note"] = "States: nan_or_inf = PIX's Run to NaN/Inf stopped inside the trace ('instruction' produced the 'changed' values); "
+                + "hitKind all_ones_mask = every value PIX flagged is 0xFFFFFFFF, the result of a comparison on typeless DXBC registers (counts.nanOrInfAllOnesMask), most likely not a float NaN, and PIX stops there, so later instructions are not examined; float_nan_or_inf otherwise; "
                 + "none = it ran to the end without a NaN/Inf result; no_invocation = PIX has no invocation at these coordinates "
                 + "(E_PIX_SHADER_DEBUG_NO_INVOCATION_RECORDS: pixel not covered, thread or vertex out of range); trace_failed = PIX refused the trace (error kept). "
                 + "This covers NaN/Inf only: no access-violation/out-of-bounds path was found for capture traces in PIX 2610.28 "

@@ -1731,3 +1731,89 @@ directions (counters on fixture-gpu worse under id 1, occupancy better) and do n
 three-way correction. The A/B also cannot test the hypothesis for the dominant fault phase,
 because StartAnalysis always replays at id 0 and most faults fall in or right after it. No
 default was changed.
+
+## Batch U (2026-11-20): an Agent on a real game capture (DLSSRR-ON / -OFF)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 617.42, captures
+`game-2610/DLSSRR-ON.wpix` and `DLSSRR-OFF.wpix` (RTX 5070 Ti, so every replay used
+`--analysis-flags ignore-incompatibilities`), workspace `.local/ws`. The Agent used only pix-cli
+operations: 150 calls, 22 replays of the game (6 `gpu.resource-batch`, 4 `gpu.pixel-history`, 2
+`gpu.shader-exceptions`, 2 `gpu.mesh`, one each of `gpu.shader-disassembly`, `gpu.shader-debug`,
+`gpu.pso-usage`, `gpu.shader-references`, `gpu.warnings`, `gpu.indirect-args`,
+`gpu.acceleration-structure`, `gpu.dxr-invocations`); everything else had a static path. No
+`gpu.driver_errors_during_run`, no `replay.gpu_reset`, no new `WinPixEngineHost-*.dxdmp`. No counter,
+occupancy, high-frequency-counter, Dr. PIX, recapture or power-state work was run. One hand step (a
+float4 diff of two light buffers) shows a gap (U9). Case write-up: `.local/dlssrr-case/` (not in Git).
+
+### Case facts established with pix-cli
+
+- **Render targets are stored bottom-up.** Texture row y is screen row 1079 − y (1080p). Batch I's
+  "wall" and "floor" boxes were screen boxes applied unflipped to texture coordinates, so its "floor"
+  numbers describe the upper wall; the claim that the floor's pink is in RR's specular input is withdrawn.
+- **Fireflies.** `gpu.pixel-history` works on compute-written UAV textures: the speckle texel 899,495 of
+  `_ReflectionTracedBuffer` is written by Dispatch 2782 (`RaytracingDeferred`), which copies
+  `_RTGbufferSceneColor` from DispatchRays 2779 (5.50, 2.72, 5.38; hit distance 10.4). OFF traces as many
+  (wall region: 1,514 texels with mean > 1 vs ON 1,311); OFF's ReflectionResolve 2698 + TemporalAccumulation
+  2704 leave 37 (one firefly 7.69 → ~1.0 → ~0.1); ON's PrepareDLSSRRGuideBuffers (2823) keeps 1,246 for RR:
+  its only clamp is [0, 65504] (`gpu.shader-disassembly`), and `gpu.shader-debug` thread (970,250) shows it
+  copying a traced neighbour's firefly into an untraced texel. The deferred lighting draw composites the same
+  unfiltered reflection into RR's colour input (OFF binds `_ReflectionDenoisedBuffer` at that slot).
+- **Floor pink** is a frame difference, not RR: the carpet has no RT reflection in either capture; OFF's
+  lighting draw 2732 adds pink (0.058, 0.017, 0.056), ON's 2849 blue (0.011, 0.012, 0.034); their 17,568-byte
+  light buffers differ in 297 of 1,098 float4s, and ON's previous frame (frame-start contents) was pink there.
+- **RR's output is not replayed:** `_DLSSRRTarget_3840x2160` is byte-identical before and after
+  `nv.ngx.dlssd.Evaluate` in replay (`gpu.texture-compare`); OFF's DLSS-SR is the same.
+
+### Game validation of fixture-closed rows
+
+Each row's cell now carries a "DLSSRR-ON (batch U)" clause. Agreed with another atom: G0.9 (= pixtool
+screenshot, 4K), G1.2 (= resource history), G1.4 (instances resolve to events), G1.6 (= PIX's expansion and
+the DispatchRays width), G1.7 (= G1.8's per-queue counts), G2.1 / G2.7 / G2.8 (PSO 92181 and CS 1846 → GID
+2823 only), G2.3 (root signature = shader declarations and `gpu.bindings`), G4.2, G6.1 (TLAS = bound SRV),
+G6.2 (records = `gpu.bindings` stage counts), G6.3 (ClosestHit + Miss = launch width minus 15). Wrong on the
+game, now fixed or marked: **G4.1** (indexed draws listed no positions: PIX's mesh info has VertexCount 0;
+fixed, basis stated, `maxIndex` added) and **G4.4** (every DXBC invocation stopped at a comparison mask
+0xFFFFFFFF that PIX flags as NaN; now `hitKind all_ones_mask`, status "verified, partial"). Open
+disagreements: G2.5 sampler MinLOD / MaxLOD (PIX API 0 / 0 vs heap view −FLT_MAX / FLT_MAX), G2.3 root CBVs
+and G6.2 table buffers that live in heaps (PIX API InvalidCastException and a garbage size; L2 names the heap).
+
+### Fixes made in this batch
+
+- `gpu.resource-batch` (PIX API host `gpu.resource-bytes-batch`): up to 32 (Global ID, resource,
+  subresource, before/after[, view format]) reads in one analysis session; per read the bytes, footprint and
+  `.texture.json` sidecar of `gpu.resource`, optional `--pixel` values; a read PIX refuses stays on its item, a
+  device removal stops the batch. Game: 7 RGBA16F 1080p reads in 29 s (StartAnalysis 12.5 s, 1.4 s for the
+  first read, ~30 ms for each next one) where `gpu.resource` takes ~30 s per read; this batch read 41
+  subresources in 6 replays instead of 41. Tests: `ResourceBatchReadsEqualSingleReadsInOneSession` (fixture,
+  4 reads incl. a buffer = `gpu.resource` oracle values), `ResourceBatchReadSpecIsStrict`.
+- `gpu.texture-stats --exclude-at-least t` (sentinel filter, excluded count reported) and `--pixel` (decoded
+  texel values from an artifact). Test: `ExcludeAtLeastDropsSentinelTexelsAndPixelValuesAreRaw`.
+- `gpu.mesh`: indexed draws list the position buffer's vertices with the basis stated, `indices.maxIndex`
+  (game 1800: 1,278 vertices, maxIndex 1,277). No fixture has an indexed draw.
+- `gpu.shader-exceptions`: `hitKind` (`all_ones_mask` / `float_nan_or_inf`) and
+  `counts.nanOrInfAllOnesMask`. Game 2823: 2 of 2 marked; fixture-fault's two hits stay
+  `float_nan_or_inf` (`FaultVariantNanAndInfThreadsAreFound`).
+
+### Gap list (ranked by severity for bug localisation)
+
+| # | What the Agent needed | What it did instead | Cost | Severity | Smallest fix |
+|---|---|---|---|---|---|
+| U1 | Map screen / screenshot regions to texture coordinates | Rendered the colour target, saw it upside down, flipped by hand; batch I had silently used unflipped boxes | one wrong conclusion carried for a whole batch | high | `--origin screen` (flip y) on texture-stats / -render / -compare / `--pixel` / pixel-history, plus a check of render-target orientation against the screenshot (both are in pix-cli) |
+| U2 | Know that work is missing from replay (NGX evaluate) before trusting replay reads | Found the RR target by bindings of the next draw, then compared before/after bytes | 3 calls, 1 replay | high | `gpu.marker-work` flag for markers with no shader work whose following first use of a resource is a write-state transition (UAV → RT); or a `replay.invisible_work` warning on reads after such a marker |
+| U3 | Many resources / events per replay | One `gpu.resource` per read (~30 s and one StartAnalysis each) | 41 reads would have been 41 replays | high (TDR exposure) | done: `gpu.resource-batch`. Still open for L2 atoms: one PIX open + StartAnalysis per `gpu.pixel-history` / `gpu.bindings` / `gpu.shader-debug` call (25–45 s each); a multi-resource pixel-history and an L2 request batch are next |
+| U4 | Match passes and resources between two captures (ON vs OFF) | Matched by marker names, PSO names and resource names by hand (object ids differ: 63638 vs 66580) | ~20 calls | high | wrapper `gpu.match --b-capture`: events by marker path + PSO name, resources by debug name + desc |
+| U5 | Which buffer a root CBV / shader table really is | Got InvalidCastException + a garbage size (PIX API) or a heap id (L2) | dead end | medium | report `heap_backed` with the heap id instead of an error; resolve to the placed resource when the GPU VA offset is known; fix `gpu.bindings` sizeBytes (2^64 − offset) |
+| U6 | NaN/Inf in a DXBC shader | Every invocation stopped at a comparison mask | 168 s for 16 invocations, all false | medium | done: marked `all_ones_mask`. Next: skip-and-continue past masks (bounded) |
+| U7 | VS input of an indexed draw | Positions total 0 | 1 replay | medium | done: buffer-order positions + maxIndex. Next: apply BaseVertexLocation / StartIndexLocation from the draw's parameters |
+| U8 | Statistics without sentinel texels; a texel's value from an artifact | 1×1 regions; sentinel 65,024 dominated means | minutes | medium | done: `--exclude-at-least`, `--pixel` |
+| U9 | Compare two buffers (light data ON vs OFF) | Read both with `gpu.resource-batch`, diffed float4s in Python | 2 replays + hand code | medium | wrapper `gpu.buffer-compare` over two buffer artifacts with an element format (e.g. float4, stride) → differing elements, first N |
+| U10 | Resource usages in a Global ID range | Paged all 373 usages of `_CameraColorAttachment` | 2 × 13 s | medium | `--from-global-id / --to-global-id` on `gpu.resource-history` |
+| U11 | Which compute thread wrote a texel (to debug it) | Pixel history names the dispatch but not the thread; ExecuteIndirect over a compacted list hides the mapping | not done | medium | none in PIX; proposal: debug the dispatch's threads whose output address matches (needs a UAV-write trace PIX does not offer) |
+| U12 | All steps of one shader-debug trace | The CLI pages steps, each page re-runs the trace; the full list is only in the host response file | 46 s per page | low | write the full step list as a run artifact and page from it |
+| U13 | Bounded acceleration-structure output | `gpu.acceleration-structure` returned all 902 BLAS (889 KB) | — | low | page `bottomLevel` like `instances` |
+| U14 | Subtree of a marker; marker-tree diff of two captures | Paged the whole event list (42 calls, 6 s) and walked it in Python | 6 s | low | `gpu.events --subtree <index>` and a tree diff in U4's wrapper |
+| U15 | Engine gone when the CLI returns | `WinPixEngineHost.exe` was still listed right after 5 of 13 L2 replays; gone within ~5 s | none observed | low | bounded wait for the engine's exit in the L2 host teardown (rule 8) |
+| U16 | Sampler LOD range | PIX API and heap view disagree | — | low | report both with sources; prefer the heap view for heap samplers |
+| U17 | Descriptor-heap cross-check on a two-heap binding set | `crossCheck.agreeing 0 of 20`: SRV/UAV indices of the other heap counted as disagreeing | — | low | count bindings outside the requested heap as not applicable |
+| U18 | Warnings that point to CPU Timeline rows | Links stay text (`#93240 (CPU Timeline)`) | — | low | resolve through `gpu.cpu-timeline` events |
+| U19 | Pipeline view of a DispatchRays | `gpu.state` → `state.unavailable` | — | low | recovery action pointing to `gpu.shader-tables` / `gpu.bindings` |

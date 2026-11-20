@@ -51,6 +51,7 @@ internal static class Requests
             "gpu.replay-check" => ReplayCheck(doc, request),
             "gpu.timing" => Timing(doc, request),
             "gpu.resource-bytes" => ResourceBytes.Get(doc, Queues(doc), request),
+            "gpu.resource-bytes-batch" => ResourceBytes.GetBatch(doc, Queues(doc), request),
             "gpu.shader-code" => ShaderCode.Get(doc, request),
             "gpu.resource-history" => ResourceHistory.Get(doc, Queues(doc), request),
             "gpu.counter-catalog" => Counters.Catalog(doc, request),

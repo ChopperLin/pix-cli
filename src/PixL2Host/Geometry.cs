@@ -85,13 +85,24 @@ internal static class Geometry
             if (comps > 0 && stride > 0)
             {
                 long available = (vb.Length - m.PositionOffset) / stride + (((vb.Length - m.PositionOffset) % stride) >= comps * 4 ? 1 : 0);
-                long count = Math.Min(available, m.VertexCount);
+                // Indexed draws: PIX's mesh info reports VertexCount 0 (DLSSRR-ON DrawIndexedInstanced GID 1800:
+                // 1,920 indices, 15,336-byte position buffer). The positions are then the vertex buffer view's
+                // vertices in buffer order, which indices[] select; that basis is stated, never an empty list.
+                bool indexed = m.VertexCount == 0 && m.IndexCount > 0;
+                long count = indexed ? available : Math.Min(available, m.VertexCount);
                 for (long v = 0; v < count && v < maxVertices; v++)
                 {
                     int o = (int)(m.PositionOffset + v * stride);
                     positions.Add(new JsonArray(Enumerable.Range(0, comps).Select(c => (JsonNode)JsonValue.Create((double)BinaryPrimitives.ReadSingleLittleEndian(vb.AsSpan(o + 4 * c)))!).ToArray()));
                 }
-                result["positions"] = new JsonObject { ["total"] = count, ["returned"] = positions.Count, ["truncated"] = count > positions.Count, ["items"] = positions };
+                result["positions"] = new JsonObject
+                {
+                    ["total"] = count, ["returned"] = positions.Count, ["truncated"] = count > positions.Count,
+                    ["basis"] = indexed
+                        ? "indexed draw (PIX reports VertexCount 0): every vertex of the position buffer view, in buffer order; indices[] select them (BaseVertexLocation of the draw is not applied)"
+                        : "PIX's VertexCount vertices from the start of the position buffer view",
+                    ["items"] = positions,
+                };
             }
             else
             {
@@ -103,9 +114,14 @@ internal static class Geometry
             byte[] ib = ViewBuffer(session, m.IndexBuffer, gid, 0);
             long count = Math.Min(ib.Length / m.IndexStride, m.IndexCount);
             var idx = new JsonArray();
-            for (long i = 0; i < count && i < maxVertices * 3L; i++)
-                idx.Add(m.IndexStride == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan((int)(i * 2))) : (long)BinaryPrimitives.ReadUInt32LittleEndian(ib.AsSpan((int)(i * 4))));
-            result["indices"] = new JsonObject { ["total"] = count, ["returned"] = idx.Count, ["truncated"] = count > idx.Count, ["items"] = idx };
+            long maxIndex = -1;
+            for (long i = 0; i < count; i++)
+            {
+                long v = m.IndexStride == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan((int)(i * 2))) : (long)BinaryPrimitives.ReadUInt32LittleEndian(ib.AsSpan((int)(i * 4)));
+                if (v > maxIndex) maxIndex = v;
+                if (i < maxVertices * 3L) idx.Add(v);
+            }
+            result["indices"] = new JsonObject { ["total"] = count, ["returned"] = idx.Count, ["truncated"] = count > idx.Count, ["maxIndex"] = maxIndex < 0 ? null : maxIndex, ["items"] = idx };
         }
         return result;
     }
