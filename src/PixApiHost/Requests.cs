@@ -57,6 +57,8 @@ internal static class Requests
             "gpu.hf-counters" => HighFrequencyCounters.Get(doc, request),
             "gpu.drpix" => DrPix.Get(doc, Queues(doc), request),
             "gpu.counter-values" => CounterValues.Get(doc, Queues(doc), request),
+            "gpu.raytracing-state" => RaytracingState.Get(doc, Queues(doc), request),
+            "gpu.work-graph-state" => WorkGraphState.Get(doc, Queues(doc), request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;

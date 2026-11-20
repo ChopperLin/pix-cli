@@ -67,6 +67,10 @@ public static class OperationCatalog
         new GpuHighFrequencyCountersOperation(),
         new GpuDrPixOperation(),
         new GpuCounterValuesOperation(),
+        new GpuAccelerationStructureOperation(),
+        new GpuShaderTablesOperation(),
+        new GpuDxrInvocationsOperation(),
+        new GpuWorkGraphOperation(),
     };
 
     public static IOperation? Find(string name) =>

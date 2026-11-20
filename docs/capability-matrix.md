@@ -55,12 +55,12 @@ Each row has exactly one status:
 | G3 — resources | 8 | 8 | 8 |
 | G4 — geometry and shader execution | 5 | 5 | 5 |
 | G5 — performance inside a GPU capture | 5 | 5 | 1 |
-| G6 — ray tracing and work graphs | 4 | 4 | 0 |
+| G6 — ray tracing and work graphs | 4 | 4 | 4 |
 | G7 — editing and visualizers | 2 | 1 | 0 |
 | T — timing capture | 13 | 12 | 12 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 1 |
-| **Total** | **67** | **63** | **52** |
+| **Total** | **67** | **63** | **56** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -145,14 +145,14 @@ GPU/driver (see survey).
 | G5.4 | Vendor deep analysis | Vendor-plugin analysis blocks | API (partial) | `IPixGpuCaptureDrPix` experiments (`PIX_EXPERIMENT_SOURCE_GPU_PLUGIN`) | G1.1 | verified (`gpu.drpix`: 9 experiments, all source `pix`; the GPU plugin offers none on RTX 5080 or the AMD iGPU (absent, not an error). Fixture oracles: Quad Histogram 8,192 shaded pixels, Vertex/Primitive Efficiency 1 draw / 1 primitive / 0 culled, NonUniformResourceIndex lists GIDs 2 and 6, range scoping to the dispatch gives 0 quads. 1x1 Viewport, ForceEarlyZ, ExecuteIndirect Minimal Command Count return per-experiment `permission_missing` (0x8ABC0076, "Failed to start ETW collection"); DLSSRR-OFF lists the same 9) |
 | G5.5 | LOD stats | Texture LOD usage | L2 | none in 2610.28: no `LodStatsRequest` or LOD view in Microsoft.PIX.UI/Core/Engine.Typedefs, no LOD opcode in `PixOpcode`, no "LodStats"/"LOD stats" string in any install DLL/EXE; only an unreferenced `PixApiResourceDesc` (ClampedCount/MinLODCount/MinLOD); no LOD fact in the PIX API headers | G3.1 | unavailable (audit on 2610.28; reopen if a later PIX build ships a LOD view) |
 
-## G6 — ray tracing and work graphs (needs an RT / work graph fixture)
+## G6 — ray tracing and work graphs (closed on `fixtures/d3d12-rt-fixture`)
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G6.1 | Acceleration structure view | TLAS/BLAS instances and geometry | L2 | `AccelerationStructureRequest`, `WinPixAccelerationStructureRequest` | G3.1 | probe-lead |
-| G6.2 | Shader table view | Shader records, root arguments | API | `IPixRaytracingPipeline::GetShaderTable` → `IPixShaderTable` | G2.6 | probe-lead |
-| G6.3 | DXR invocations | DispatchRays invocation data | L2 | `WinPixDxrInvocationsRequest` | G6.2 | probe-lead |
-| G6.4 | Work graphs | Node info | API (partial) / L2 | `IPixStateObject::GetDesc`; node info: `ViewWorkGraphsNodeInfoRequest` | G2.1 | probe-lead |
+| G6.1 | Acceleration structure view | TLAS/BLAS instances and geometry | L2 | `WinPixAccelerationStructureRequest` (`PIX_OP_VIEW_ACCELERATION_STRUCTURE`); bound AS from `PIX_OP_GET_ACTIVE_RESOURCES_LIST` per shader-record stage | G3.1 | verified (`gpu.acceleration-structure`: RT fixture DispatchRays GID 6 → bound TLAS `FixtureRtTlas`, 2 instances with the oracle transforms, InstanceID 10/20, mask 255, hit group 0/1, flags NONE/TRIANGLE_CULL_DISABLE; BLAS: 1 opaque triangle, vertices (-0.5,-0.5,0) (0,0.5,0) (0.5,-0.5,0), 2 instances; BLAS also at its build GID 2 by name; blob consumed exactly) |
+| G6.2 | Shader table view | Shader records, root arguments | API | `IPixRaytracingPipeline::GetShaderTable` → `IPixShaderTable` / `IPixShaderRecord`, joined with the DispatchRays `ApiCallData` ranges | G2.6 | verified (`gpu.shader-tables`, no replay: RayGen, Miss, 2 × HitGroup with local root signature and root constants (1,0,0,1) / (0,1,0,1), backing `FixtureRtShaderTable`, callable absent; PIX's miss table runs to the buffer end, 6 records of which 1 is dispatched, labelled per record) |
+| G6.3 | DXR invocations | DispatchRays invocation data | L2 | `WinPixDxrInvocationsRequest` (`PIX_OP_GET_DXR_INVOCATIONS`) | G6.2 | verified (`gpu.dxr-invocations`: 65,536 invocations, ClosestHit 4,096 = 2 × 2,048 hit pixels, Miss 61,440; ray (64,138) TCurrent 1.0, (192,138) 2.0, misses 100; full log to the run directory) |
+| G6.4 | Work graphs | Node info | API (partial) / L2 | program type and global root signature: `IPixProgramState` (no `IPixStateObject` reachable); nodes: `PIX_OP_GET_ACTIVE_RESOURCES_LIST` tail + `ViewWorkGraphsNodeInfoRequest` | G2.1 | verified (`gpu.work-graph`: RT+WG fixture DispatchGraph GID 8, nodes WgEntry (index 0, entrypoint 0, record 4 bytes) and WgLeaf (index 1, not an entrypoint), 9 PIX info elements per node) |
 
 ## G7 — editing and visualizers
 

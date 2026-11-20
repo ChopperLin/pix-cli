@@ -51,6 +51,10 @@ public static class ErrorCodes
     public const string OutputTooLarge = "output.too_large";
     public const string DebugNoInvocation = "debug.no_invocation";
     public const string DebugTraceFailed = "debug.trace_failed";
+    public const string StateNotRaytracing = "state.not_raytracing";
+    public const string StateNotWorkGraph = "state.not_work_graph";
+    public const string EventNotDispatchRays = "event.not_dispatch_rays";
+    public const string ResourceAmbiguous = "resource.ambiguous";
     public const string Internal = "internal.error";
     public const string TimingThreadNotFound = "timing.thread_not_found";
     public const string TimingCaptureFailed = "timing.capture_failed";

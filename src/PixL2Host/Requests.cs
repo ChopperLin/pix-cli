@@ -33,6 +33,9 @@ internal static class Requests
             "gpu.shader-exceptions" => ShaderDebug.Exceptions(capture, request, timeout, ignore, lockMs),
             "gpu.api-object-inventory" => ApiObjectInventory.Run(capture, request, timeout, ignore, lockMs),
             "gpu.descriptor-heaps" => DescriptorHeaps.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.acceleration-structure" => AccelerationStructure.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.dxr-invocations" => DxrInvocations.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.work-graph-nodes" => WorkGraphNodes.Run(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }

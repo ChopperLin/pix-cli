@@ -41,7 +41,7 @@ probing runs in parallel worktrees and is merged here.
 | C | G2.4 descriptor heaps, G3.8 heaps/memory, G1.3 full object inventory, G5.5 LOD stats | API + L2 | done (G3.8 without residency; G5.5 unavailable in 2610.28) |
 | D | G4.3 shader debugging, G4.4 shader exceptions, G4.5 shader stats | L2 + API | done (G4.4 NaN/Inf only; G4.5 counts only) |
 | E | T1.4 thread lanes, T1.5 sample tree, T1.6 file IO, T1.7 memory, T2.1–T2.3 range/metrics/compare | timing SQLite (undocumented PixStorage virtual tables) | done (T1.7 partial; X3 launch path) |
-| F | X1–X4 acquisition (X1, X2, X4 done; X3 with batch E), G6.1–G6.4 ray tracing and work graphs (DXR fixture being built) | pixtool / API / L2 | X done; G6 parallel agent |
+| F | X1–X4 acquisition, G6.1–G6.4 ray tracing and work graphs (new fixtures/d3d12-rt-fixture, DXR 1.2 + work graphs on the in-box runtime) | pixtool / API / L2 | done |
 | G | G5.1 timing, G0.1 counter columns, G5.2 occupancy, G5.3 high-frequency counters, G5.4 vendor deep analysis | API | done: G0.1 counter values and G5.4 Dr. PIX verified (no permission needed); G5.1–G5.3 fixture-ready, blocked by the proven E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS (0x8ABC0076) |
 | H | D1 TDR dump, O2 vendor traces, G7.1 edits (O1 System Monitor done: metrics + catalog) | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
 
@@ -76,7 +76,7 @@ open 1.7 s. In order of payoff:
 | Replay | **Works on driver 617.42.** `gpu.export-target` on DLSSRR-OFF draw 347 succeeds (49 s). `gpu.replay-check` reports PIX's own verdict before any long replay (capture vs analysis GPU/driver). `gpu.resource` (G3.3/G3.4/G3.6) and `gpu.shader` (G2.6, HLSL source via analysis) work through the PIX API replay. `gpu.timing` waits on the performance-logging permission. |
 | Game capture | **Opens after migration.** 2610.28 needs `capture.upgrade` (~20 s per 3.3 GB). `gpu.events` closes on DLSSRR-OFF (20,980 events, 3,109 Global IDs). Replay-dependent atoms (`gpu.export-target`) hit `replay.device_removed` on this machine: capture RTX 5070 Ti / driver 617.42, analysis RTX 5080 / driver 610.88. Next: update the analysis driver (≥ 617.42) or replay on the capture machine. |
 
-167 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
+173 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
 
 P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
 (same Global IDs, names, queues, timings) before any L2 atom is admitted.

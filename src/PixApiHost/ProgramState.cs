@@ -58,7 +58,7 @@ internal static class ProgramState
         return result;
     }
 
-    private static JsonNode? Section(Func<JsonNode?> f)
+    internal static JsonNode? Section(Func<JsonNode?> f)
     {
         try { return f(); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -103,7 +103,7 @@ internal static class ProgramState
         return o;
     }
 
-    private static JsonNode RootSignature(IPixRootSignature rs)
+    internal static JsonNode RootSignature(IPixRootSignature rs)
     {
         var o = new JsonObject
         {

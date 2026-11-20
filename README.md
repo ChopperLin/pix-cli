@@ -53,6 +53,10 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.object-inventory` | PIX L2 (no replay) | every API object PIX recorded (queues, allocators, command lists, PSOs, root signatures, descriptor heaps, fences, heaps, resources, device) with per-type counts; `--api-object-id` adds PIX's object details; resources/heaps cross-checked against the PIX API |
 | `gpu.descriptor-heaps` | PIX L2 + PIX API (no replay) | descriptor heaps PIX lists; with `--global-id` and `--heap-id`, the heap's descriptors at that work item (kind, resource, view fields), paged, cross-checked against the PIX API's table bindings |
 | `gpu.heaps` | PIX API (no replay) | heaps and memory placement: heap descs, placed resources with offsets (reconciled both ways), committed by heap type, reserved tiling and tile mappings, proven aliasing; residency reported unavailable |
+| `gpu.shader-tables` | PIX API | shader tables of a DispatchRays: call ranges, records with export name, identifier, local root signature and decoded root arguments; no replay |
+| `gpu.acceleration-structure` | PIX L2 | acceleration structure at a DispatchRays or AS build: instances (transform, id, mask, hit group, flags), BLAS geometries with decoded vertices/indices |
+| `gpu.dxr-invocations` | PIX L2 | DXR invocations of a DispatchRays: totals, counts per shader kind, per-ray entries (index, origin, direction, TMin, TCurrent, flags), filtered and paged |
+| `gpu.work-graph` | PIX API + L2 | work graph at a DispatchGraph: program type and global root signature (API), nodes with PIX's node info (L2) |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |
 | `gpu.export-target` | pixtool | render target / depth visualization at one Global ID as PNG |
 | `gpu.debug-layer` | pixtool | replay with the D3D12 debug layer: pass/fail verdict plus notable replay log entries (paged); pixtool gives no messages |
