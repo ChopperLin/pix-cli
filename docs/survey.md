@@ -1058,3 +1058,51 @@ PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080, driver 32.0.16.1742, Window
   - `PIX_OP_VIEW_SHADER_TABLE`: the PIX API already exposes the records (rule 1), so it is not
     cross-checked against the GUI's shader table view.
   - `PIX_OP_VIEW_DISPATCHGRAPH_NODE_CPU_INPUT` (DispatchGraph CPU input records).
+
+## Batch M (2026-11-20): texture analysis, marker work, CPU timeline (G3.11–G3.13, G1.10, G1.8)
+
+Motivated by the DLSSRR-ON case (a float texture decoded and summarised by hand; NGX work invisible
+to replay). All on PIX 2610.28, workspace `.local/ws`.
+
+- **Game textures are stored TYPELESS.** `GetTextureBytesFromResource` reports the resource format
+  (`_DLSSRRSpecularHitNoisy` → `R16G16B16A16_TYPELESS`, `_GBuffer2` → `R16G16B16A16_TYPELESS`, depth →
+  `R32_TYPELESS` / `R32G8X24_TYPELESS`). The texture atoms refuse typeless bytes
+  (`decode.typeless_format`) and take `--interpret-as <view format>` (same bytes per texel enforced);
+  the resource names carry Unity's view format, the views are in `gpu.state` / `gpu.bindings`.
+- **Read once, reduce many times.** `gpu.resource` and the texture atoms write a `.texture.json`
+  sidecar (capture key, PIX build, queue, event, resource, subresource, before/after, footprint,
+  analysis flags, SHA-256) next to each `.bin`; `--artifact` reuses it (SHA-256 re-checked).
+  DLSSRR-ON 1080p RGBA16F: replay read 25–30 s, every later reduction 0.7 s.
+- **Hand numbers reproduced** (`gpu.texture-stats`, obj 60532 after Dispatch 2832): "zero" in the
+  findings = all of R, G, B exactly 0 (653,575 texels, 31.519 %); "mean lum" = mean(r,g,b) (0.0170887,
+  equal to `math.fsum`; Rec.709 luma would be 0.01165); "pixels > 1.0" = mean(r,g,b) > 1.0 (3,570;
+  max(r,g,b) > 1.0 would be 9,261). Wall / floor regions 31.0 % / 431 and 25.0 % / 611. No NaN, Inf
+  or half denormal.
+- **Replay is not bit-reproducible here.** Two replay reads of 60532 after 2832 (same build, same
+  machine, same flags) differ in 33,608 texels (1.6 %, `gpu.texture-compare`), max abs difference
+  4.9e-4 in B, 6.1e-5 in R/G, alpha identical: differences of 1 half-float ULP class, spread over
+  15,837 small regions. Compare replay reads with a tolerance, or compare artifacts of one read.
+- **Cross-capture compare** works on equal-size, equal-format subresources found by name and marker
+  path: `_GBuffer2` after the GBufferDecalNormalResolvePass dispatch (OFF GID 1805, ON GID 1957)
+  differs in 92.8 % of texels with median abs differences 4.7e-4 / 6.0e-4 / 2.6e-3: the two captures
+  are different frames, so an all-frame difference is expected and is reported, not interpreted.
+- **NGX evaluate in the event list.** Event 19253 is named `<deprecated - use pix3.h instead>
+  nv.ngx.dlssd.Evaluate` (NGX emits the marker through the old PIX marker API; a name filter must use
+  `contains`). Its subtree: 85 `ResourceBarrier` calls carrying 86 barrier entries (82 UAV, 4
+  TRANSITION; batch I's "86 ResourceBarrier" counted entries, or included the one `OMSetBlendFactor`),
+  2 `ClearUnorderedAccessViewUint`, 2 `CopyBufferRegion`, 0 shader work. Multi-entry barrier calls
+  list each entry as `<pBarriers><Element>…</Element></pBarriers>`.
+- **CPU timeline (G1.8).** `PIX_OP_GET_EVENT_LIST` on the CPU Timeline context (17) answers for every
+  static column without a replay and without crashing (unlike the API's CPU-queue `GetEvent`): Name,
+  Item, Parent, Global ID, Command List ID, Color, Api Call Data (XML, as on GPU queues) and Moment.
+  The CPU context holds device calls and `ExecuteCommandLists` (fixture 33 events, game 94,683, of
+  which 91,230 `SetAnsiName`); queue `Signal` / `Wait` / `Present` are queue-level events (command
+  list id 0) of the GPU queues. **Moment** is one capture-order sequence over all contexts
+  (monotonic within every context on both captures), so it orders ECL against Signal / Wait / Present
+  across queues. GPU context ids equal PIX API queue ids (1, 18, 19); every GPU row is re-verified
+  against the PIX API event (index, name, Global ID).
+- **No scheduler context on these PC captures.** `PIX_OP_GET_AVAILABLE_ENGINE_CONTEXTS` lists only
+  graphics / compute / copy / CPU contexts, and `CBTimelineRequest` (command-buffer timeline, the
+  GUI's "CPU Updates" lane) returns 0 entries with and without a running analysis on the fixture and
+  DLSSRR-ON; the lane is therefore absent (reported as `schedulerContext: absent`, not as empty).
+  Kickoff / swap parsing follows PIX's own `CBTimelineRequest` and is unexercised.

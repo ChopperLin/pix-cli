@@ -41,6 +41,7 @@ internal static class Requests
             "gpu.d3d-state" => D3DState.Run(capture, request, timeout, ignore, lockMs),
             "gpu.resource-states" => ResourceStates.Run(capture, request, timeout, ignore, lockMs),
             "gpu.shader-symbols" => ShaderSymbols.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.cpu-timeline" => CpuTimeline.Run(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }

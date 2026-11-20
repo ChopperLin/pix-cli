@@ -63,6 +63,7 @@ public static class ErrorCodes
     public const string PerfDataAbsent = "perf.data_absent";
     public const string CounterNotFound = "counter.not_found";
     public const string ExperimentNotFound = "experiment.not_found";
+    public const string TextureMismatch = "texture.mismatch";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

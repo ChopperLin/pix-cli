@@ -14,7 +14,7 @@ internal sealed class GpuResourceOperation : IOperation
 
     public OperationSpec Spec { get; } = new(
         "gpu.resource",
-        "Read a texture subresource or buffer as it is after (or before) one GPU work item: raw bytes + footprint, optional texel values (--pixel, incl. BC1-BC7) and PNG for 8-bit RGBA/BGRA and BC1-BC5/BC7. Replays.",
+        "Read a texture subresource or buffer as it is after (or before) one GPU work item: raw bytes + footprint (+ .texture.json identity sidecar for the texture atoms), optional texel values (--pixel, incl. BC1-BC7) and PNG (8-bit RGBA/BGRA and BC1-BC5/BC7 as stored; other decodable formats through gpu.texture-render's default, recorded mapping). Replays.",
         "atom", "launchesProcesses", GpuApi.Source,
         new[]
         {
@@ -27,7 +27,7 @@ internal sealed class GpuResourceOperation : IOperation
             new ParameterSpec("subresource", "int", false, "Texture subresource index.", "0"),
             new ParameterSpec("before", "bool", false, "true: contents immediately before the event instead of after.", "false"),
             new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] to decode (max 64)."),
-            new ParameterSpec("png", "bool", false, "Also write a PNG (8-bit RGBA/BGRA and BC1-BC5/BC7; not BC6H).", "false"),
+            new ParameterSpec("png", "bool", false, "Also write a PNG: 8-bit RGBA/BGRA and BC1-BC5/BC7 as stored; other decodable formats with the recorded default display mapping (see gpu.texture-render).", "false"),
             GpuApi.QueueId,
             GpuReplayCheckOperation.Flags,
             GpuReplayCheckOperation.AdapterId,
@@ -95,6 +95,9 @@ internal sealed class GpuResourceOperation : IOperation
             result["subresource"] = data["subresource"]!.DeepClone();
             result["textureFormat"] = data["textureFormat"]!.DeepClone();
             result["footprint"] = fp.DeepClone();
+            // Identity sidecar: gpu.texture-stats / -render / -compare reduce this .bin with --artifact, without another replay.
+            TextureInputs.WriteSidecar(binPath, run, context, queue, ev, data);
+            result["textureArtifact"] = Path.ChangeExtension(binPath, null) + ".texture.json";
             string format = fp["format"]!.GetValue<string>();
             int rowPitch = fp["rowPitch"]!.GetValue<int>(), width = fp["width"]!.GetValue<int>(), height = fp["height"]!.GetValue<int>();
             if (pixels.Count > 0)
@@ -111,7 +114,7 @@ internal sealed class GpuResourceOperation : IOperation
                     result["png"] = info;
                 }
                 else
-                    result["png"] = new JsonObject { ["error"] = "png.unsupported_format", ["format"] = format, ["note"] = "PNG export covers 8-bit RGBA/BGRA and BC1-BC5/BC7 (not BC6H HDR or typeless BC4/BC5/BC6H); use the raw artifact and footprint." };
+                    result["png"] = RenderFallback(context, bytes, format, width, height, rowPitch, pngPath);
             }
         }
         else if (pixels.Count > 0)
@@ -120,6 +123,33 @@ internal sealed class GpuResourceOperation : IOperation
         }
         result["analysis"] = data["analysis"]?.DeepClone();
         return result;
+    }
+
+    /// <summary>
+    /// Formats without an 8-bit encoding (float / HDR, UNORM16, R32, depth, integer, BC6H): the
+    /// gpu.texture-render default mapping, recorded. TYPELESS formats stay explicit errors.
+    /// </summary>
+    private static JsonObject RenderFallback(OperationContext context, byte[] bytes, string format, int width, int height, int rowPitch, string pngPath)
+    {
+        TextureImage img;
+        try { img = TextureImage.Decode(bytes, format, width, height, rowPitch, normalize: true); }
+        catch (TextureDecodeException ex)
+        {
+            return new JsonObject
+            {
+                ["error"] = "png.unsupported_format", ["format"] = format, ["decodeError"] = ex.Code,
+                ["note"] = ex.Code == "decode.typeless_format"
+                    ? "Typeless format: use gpu.texture-render --artifact <this .bin> --interpret-as <view format>."
+                    : "No decoder for this format; use the raw artifact and footprint.",
+            };
+        }
+        var region = TexelRegion.Whole(img);
+        var mapping = GpuTextureRenderOperation.Mapping(context, img, region, 1);
+        var description = TextureRender.Render(img, region, mapping, pngPath);
+        var info = PngInfo.Validate(pngPath);
+        info["encoding"] = "display mapping (gpu.texture-render defaults), not raw values";
+        info["mapping"] = description;
+        return info;
     }
 
     private static bool Bool(OperationContext context, string name)
