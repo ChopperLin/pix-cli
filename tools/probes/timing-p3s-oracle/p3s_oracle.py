@@ -21,6 +21,10 @@ Commands (times in ns, the capture timebase; JSON on stdout):
   event-times  <eventId> <pid> <start> <end>           P3SQueryPixEvent{Duration,ScheduledTime,StalledTime}Range
   thread-event-times <eventId> <ptid> <start> <end> <minLevel> <maxLevel>
                                             P3SQueryPixCpuConsolidatedEvent{ScheduledTime,Stall}Range for one thread
+  metric <type> <key> <start> <end>         a derived metric series: P3SQuery<type>Values points and P3SQuery<type>Range
+                                            (type CpuMemoryUsage | CpuMemoryEventRate | CpuMemoryLeakSize <procAllocatorId>,
+                                            Win32DeviceUtilization | Win32DeviceBandwidth <deviceId>, CpuUsage <core:pid:all>,
+                                            ApiObjectMemoryUsage <pid>, TitleMemoryUsage 0, PixCounterRateSeconds | PixCounterRateSclks <counterId>)
 
 Always pass a run-local copy (PIX may write to captures it opens; rule 12). The storage is opened
 read-only (CaptureOpenConfig.Writable = 0).
@@ -65,6 +69,10 @@ class SwitchAgg(C.Structure):
 class Exec(C.Structure):
     _fields_ = [("InstanceID", C.c_uint64), ("StartTime", C.c_int64), ("EndTime", C.c_int64), ("EventID", C.c_uint64), ("NameID", C.c_uint64),
                 ("ProcThreadID", C.c_uint64), ("Color", C.c_uint32), ("StackLevel", C.c_uint32)]
+
+
+class CounterValue(C.Structure):
+    _fields_ = [("Time", C.c_int64), ("Value", C.c_double), ("SourceId", C.c_int64)]
 
 
 class ExecRange(C.Structure):
@@ -206,6 +214,33 @@ class P3S:
             r[name] = agg(a)
         return r
 
+    def metric(self, kind, key, start, end):
+        """(points, aggregate) of one derived metric series; the native functions take the key, then start / end (CpuUsage: core, pid, start, end, all)."""
+        if kind in ("CpuMemoryUsage", "CpuMemoryEventRate", "CpuMemoryLeakSize"):
+            pre, post, name = [C.c_uint64(int(key))], [], kind
+        elif kind in ("Win32DeviceUtilization", "Win32DeviceBandwidth"):
+            pre, post, name = [C.c_uint64(int(key)), C.c_int(1 if kind.endswith("Bandwidth") else 0)], [], "Win32DeviceUsage"
+        elif kind == "CpuUsage":
+            core, pid, allp = (int(x) for x in str(key).split(":"))
+            pre, post, name = [C.c_uint32(core), C.c_uint32(pid)], [C.c_int(allp)], kind
+        elif kind == "ApiObjectMemoryUsage":
+            pre, post, name = [C.c_uint32(int(key))], [], kind
+        elif kind == "TitleMemoryUsage":
+            pre, post, name = [], [], kind
+        elif kind in ("PixCounterRateSeconds", "PixCounterRateSclks", "PixCounter"):
+            pre, post, name = [C.c_uint64(int(key))], [], kind
+        else:
+            raise SystemExit(f"unknown metric type {kind}")
+        f = getattr(self.dll, f"P3SQuery{name}Values")
+        need, got = C.c_uint64(), C.c_uint64()
+        f(self.h, None, C.c_uint64(0), C.byref(need), *pre, C.c_int64(start), C.c_int64(end), *post)
+        buf = (CounterValue * max(1, need.value))()
+        self.check(f(self.h, buf, C.c_uint64(need.value), C.byref(got), *pre, C.c_int64(start), C.c_int64(end), *post), f"P3SQuery{name}Values")
+        points = [{"timeNs": b.Time, "value": b.Value, "sourceId": b.SourceId} for b in buf[:got.value]]   # got = elements written
+        a = Agg()
+        self.check(getattr(self.dll, f"P3SQuery{name}Range")(self.h, *pre, C.c_int64(start), C.c_int64(end), *post, C.byref(a)), f"P3SQuery{name}Range")
+        return {"points": points, "aggregate": agg(a)}
+
 
 def main(argv):
     path, cmd, args = argv[1], argv[2], argv[3:]
@@ -234,6 +269,8 @@ def main(argv):
             r = p.event_times(*i[:4])
         elif cmd == "thread-event-times":
             r = p.thread_event_times(*i[:6])
+        elif cmd == "metric":
+            r = p.metric(args[0], args[1], int(args[2]), int(args[3]))
         else:
             raise SystemExit(f"unknown command {cmd}")
     finally:

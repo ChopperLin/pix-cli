@@ -36,7 +36,7 @@ internal static class Program
     public const string Schema = "pix-l2-host/0.1";
 
     /// <summary>Files whose build tag must equal --expect-build exactly.</summary>
-    private static readonly string[] PinnedFiles = { "Microsoft.PIX.UI.dll", "Microsoft.PIX.Core.dll", "WinPixEngineHost.exe" };
+    private static readonly string[] PinnedFiles = { "Microsoft.PIX.UI.dll", "Microsoft.PIX.Core.dll", "WinPixEngineHost.exe", "Microsoft.PIX.TimingCaptures.dll", "PixStorage.dll" };
 
     /// <summary>Loaded but carrying no version resource (2610.28): identified by SHA-256 only.</summary>
     private static readonly string[] HashedFiles = { "Microsoft.PIX.Engine.Typedefs.dll" };
