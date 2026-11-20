@@ -1106,3 +1106,37 @@ to replay). All on PIX 2610.28, workspace `.local/ws`.
   GUI's "CPU Updates" lane) returns 0 entries with and without a running analysis on the fixture and
   DLSSRR-ON; the lane is therefore absent (reported as `schedulerContext: absent`, not as empty).
   Kickoff / swap parsing follows PIX's own `CBTimelineRequest` and is unexercised.
+
+## Batch L (2026-11-19): shader IL / ISA, DXIL debugging, debugger panes, buffer formats
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080; fixture `fixture-gpu.wpix` and DLSSRR-ON.
+
+- **Shader viewer (G2.13).** `PIX_OP_GET_SHADER_DATA` takes u64 shader id, **u64** function id
+  (a u32 here answers E_UNEXPECTED), u32 Global ID, `PixPipelineStage`, i32 mod id, u32
+  internal-features flag; `PIX_OP_GET_SHADER_IL_DISASSEMBLY` takes u64 shader id + u32 Global
+  ID. Both parse exactly as `ShaderDataRequest` / `ShaderILDisassemblyRequest`. No ISA on this
+  adapter: one entry with stage NONE, address 0 and the text "GPU disassembly requires a
+  participating driver"; the GPU mapping result is E_PIX_INLINE_SOURCE_NOT_SUPPORTED on the
+  fixture. DXBC IL carries `#line` directives and no mapping records; DXIL IL (LLVM IR with
+  `!pix-dxil-inst-num` and `; line:N` comments) carries IL↔HLSL mapping records whose IL line is
+  0-based.
+- **DXIL debugging (G4.3).** The GUI's only capture path, `PIX_OP_GET_DXBC_SHADER_TRACE`, also
+  traces DXIL: the returned shader is a DXIL container, registers are SSA values (`%N`) with
+  values "decimal (0xhex)", instruction offsets are PIX's DXIL instruction numbers, and with a
+  PDB the HLSL variables and call stack work. `PIX_OP_GET_GPU_SHADER_TRACE` answers
+  E_PIX_SHADER_DEBUG_NO_GPU_DEBUG on fixture and game. The experimental API's
+  `GenerateShaderDebuggingTrace` on a DXIL VS behaves as on DXBC (IL text only; variables and
+  locations E_NOTIMPL). Probed with a temporary host op and `tools/probes/pixapi-x-probe` on a
+  run-local copy.
+- **Debugger panes (G4.7).** `_OFFSETS_FROM_SOURCE_LOCATION` takes the GUI's 0-based editor line
+  (1-based line − 1) with the source file id and path; it resolves on DXIL traces and answers
+  E_FAIL on the DXBC fixture for every line, id (also 0) and path tried. `_TOGGLE_BREAKPOINT` on
+  instruction offsets and `_GO` forward / backward work on both. `_IMMEDIATES` answers
+  E_NOT_SUPPORTED for every expression (registers, HLSL names, arithmetic) on both IL types.
+  The invocation table lists one row per traced invocation (Invocation, Stage[, Entry Function]).
+- **Buffer formats (G3.10).** `PIX_OP_GET_BUFFER_FORMATTING` answers without a replay; the text is
+  HLSL-like (`// cbuffer Name (N bytes)`, fields, `pad N;`) and PIX's public `BufferFormatParser`
+  (null type scope, constant-buffer or structured packing as the GUI picks) parses it. The bind
+  point's `PixGpuBufferDesc` carries the view offset, stride and element count the viewer shows.
+  Shaders without reflection get PIX's fallback comment and `float data;`; the game's DXIL
+  ShadowPass CBVs come back as unnamed cbuffers holding only padding.

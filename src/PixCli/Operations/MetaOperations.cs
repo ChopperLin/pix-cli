@@ -95,6 +95,9 @@ public static class OperationCatalog
         new GpuTextureCompareOperation(),
         new GpuMarkerWorkOperation(),
         new GpuCpuTimelineOperation(),
+        new GpuShaderDisassemblyOperation(),
+        new GpuShaderDebuggerOperation(),
+        new GpuBufferFormatOperation(),
     };
 
     public static IOperation? Find(string name) =>

@@ -121,7 +121,7 @@ internal sealed class GpuShaderDebugOperation : IOperation
             ["event"] = ev,
             ["stage"] = stage,
             ["invocation"] = data["invocation"]!.DeepClone(),
-            ["trace"] = data["trace"]!.DeepClone(),
+            ["trace"] = ShaderTraceFacts.WithContainer(data["trace"]!.AsObject()),
             ["sourceLevel"] = data["sourceLevel"]?.DeepClone(),
             ["sourceFile"] = data["sourceFile"]?.DeepClone(),
             ["start"] = data["start"]!.DeepClone(),
@@ -130,13 +130,134 @@ internal sealed class GpuShaderDebugOperation : IOperation
             ["final"] = data["final"]!.DeepClone(),
             ["timings"] = data["timings"]?.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
-            ["note"] = "Values come from PIX's DXBC shader trace (not GPU-based; on the fixture and on a game draw they equal the GPU's output). "
-                + "Each step is one executed IL instruction (byte offset as printed in PIX's DXBC disassembly, 1-based source line); 'changed' lists IL register "
+            ["note"] = "Values come from PIX's shader trace: PIX_OP_GET_DXBC_SHADER_TRACE, the GUI's only capture path, also for DXIL shaders (not GPU-based: "
+                + "PIX_OP_GET_GPU_SHADER_TRACE answers E_PIX_SHADER_DEBUG_NO_GPU_DEBUG on this adapter). trace.ilType is the traced container's IL (DXBC: SHEX/SHDR part; DXIL: DXIL part). "
+                + "Each step is one executed IL instruction (DXBC: byte offset as printed in PIX's disassembly; DXIL: PIX's instruction number, !pix-dxil-inst-num in gpu.shader-disassembly; 1-based source line); 'changed' lists IL register "
                 + "components whose value differs from the previous step, including constants/inputs PIX starts showing when first referenced. "
-                + "Values are PIX's hex text with bit reinterpretations; pixNanOrInf is PIX's per-value flag, which also marks integer bit patterns "
+                + "Values are PIX's text (DXBC: hex; DXIL: value with hex, registers are SSA values %N) with bit reinterpretations of the hex; pixNanOrInf is PIX's per-value flag, which also marks integer bit patterns "
                 + "(e.g. 0xffffffff masks) that read as NaN. steps.completed=false means --max-steps stopped the walk; 'end' is the last "
                 + "instruction (normally ret), which PIX does not step past. sourceLevel=missing_pdb: PIX returned no debug information, "
                 + "so source lines, HLSL variables and the call stack are unavailable (IL registers still are).",
+        };
+    }
+}
+
+/// <summary>The traced shader container PIX returns with a trace: its parts and IL type (read from the run-directory artifact).</summary>
+internal static class ShaderTraceFacts
+{
+    public static JsonObject WithContainer(JsonObject trace)
+    {
+        var t = (JsonObject)trace.DeepClone();
+        if (t["shader"] is JsonObject s && s["path"]?.GetValue<string>() is { } path && File.Exists(path))
+        {
+            var c = GpuShaderDisassemblyOperation.Container(File.ReadAllBytes(path));
+            s["container"] = c;
+            t["ilType"] = c["ilType"]?.DeepClone();
+        }
+        else t["ilType"] = null;
+        return t;
+    }
+}
+
+/// <summary>
+/// G4.7: PIX's debugger panes for one invocation, all in one trace: the invocation table (wave / lane rows
+/// as PIX lists them), breakpoints from 1-based source lines or instruction offsets, Run from stop to stop
+/// (HLSL variables, changed IL registers and Immediates expressions at each stop), then reverse stepping
+/// and Run back from the last stop. Nothing is kept between calls (rule 5). L2, build-pinned. Replays.
+/// </summary>
+internal sealed class GpuShaderDebuggerOperation : IOperation
+{
+    private const int MaxBreakpoints = 64, MaxExpressions = 32;
+
+    public OperationSpec Spec { get; } = new(
+        "gpu.shader-debugger",
+        "Shader debugger panes for one invocation of one draw/dispatch, in one trace: invocation table (waves/lanes), run to breakpoints set from source lines or instruction offsets (HLSL variables, changed IL registers and evaluated expressions at each stop), reverse stepping and run back. L2 (PIX internal requests, build-pinned). Replays.",
+        "atom", "writesLocalArtifacts", GpuL2.Source,
+        new[]
+        {
+            GpuPixtool.Capture, DrawTarget.GlobalId, DrawTarget.ExpectName, ShaderInvocations.Stage,
+            new ParameterSpec("invocation", "string", true, "cs: dispatch thread id x[,y,z]; ps: pixel x,y[,primitiveId]; vs: vertex id[,instance id]."),
+            new ParameterSpec("break-lines", "list", false, $"1-based source lines to break at (comma-separated; line@file picks a source file by the path PIX reports, default the trace's current file). Max {MaxBreakpoints}."),
+            new ParameterSpec("break-offsets", "list", false, "Instruction offsets to break at (gpu.shader-debug steps[].instructionOffset)."),
+            new ParameterSpec("evaluate", "string", false, $"';'-separated expressions for PIX's Immediates pane (e.g. a register, HLSL variable or constant), evaluated at the start or at every stop. Max {MaxExpressions}."),
+            new ParameterSpec("max-stops", "int", false, "Bound on Run stops.", "16"),
+            new ParameterSpec("reverse-steps", "int", false, "Instructions to step back from the last stop (or the start).", "0"),
+            new ParameterSpec("run-back", "bool", false, "After reverse steps, Run backwards to the previous breakpoint or the start.", "false"),
+            new ParameterSpec("max-variables", "int", false, "HLSL variables listed per stop; totals are exact.", "64"),
+            GpuApi.QueueId,
+            new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
+            GpuPixtool.Timeout,
+        },
+        new[] { "G4.7" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuL2.Label(context, "PIX_OP_GET_DXBC_SHADER_TRACE + PIX_OP_GET_SHADER_DEBUG_INVOCATION_COLUMN_NAMES/DATA, _OFFSETS_FROM_SOURCE_LOCATION, _TOGGLE_BREAKPOINT, _GO, _STEP, _IMMEDIATES, _VARIABLES");
+        string stage = ShaderInvocations.ParseStage(context);
+        var inv = ShaderInvocations.Parse(stage, context.Args.Get("invocation"), allowMany: false, max: 1)[0];
+        var bps = new JsonArray();
+        foreach (var item in GpuPixtool.SplitList(context.Args.Get("break-lines")))
+        {
+            int at = item.IndexOf('@');
+            string lineText = at < 0 ? item : item[..at];
+            if (!int.TryParse(lineText, out int line) || line < 1)
+                throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--break-lines entries are 1-based lines (line or line@file), got '{item}'.");
+            var b = new JsonObject { ["line"] = line };
+            if (at >= 0) b["file"] = item[(at + 1)..];
+            bps.Add(b);
+        }
+        foreach (var item in GpuPixtool.SplitList(context.Args.Get("break-offsets")))
+            bps.Add(new JsonObject { ["instructionOffset"] = ulong.TryParse(item, out ulong off) ? off : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--break-offsets entries are non-negative integers, got '{item}'.") });
+        if (bps.Count > MaxBreakpoints) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"At most {MaxBreakpoints} breakpoints per call.");
+        var exprs = (context.Args.Get("evaluate") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (exprs.Count > MaxExpressions) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"At most {MaxExpressions} expressions per call.");
+        int maxStops = context.GetInt("max-stops", 16, 1, 1024);
+        int reverse = context.GetInt("reverse-steps", 0, 0, 100_000);
+        bool runBack = PixtoolAtoms.GetBool(context, "run-back", false);
+        int maxVariables = context.GetInt("max-variables", 64, 0, 10_000);
+        bool ignore = GpuL2.IgnoreIncompatibilities(context);
+
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var ev = DrawTarget.Resolve(context, run, out uint gid);
+        GpuL2.LabelEventSource(context);
+        var data = GpuL2.Request(context, run, "shader-debugger", new JsonObject
+        {
+            ["op"] = "gpu.shader-debugger", ["globalId"] = gid, ["stage"] = stage, ["invocation"] = inv,
+            ["breakpoints"] = bps, ["evaluate"] = new JsonArray(exprs.Select(e => (JsonNode)JsonValue.Create(e)!).ToArray()),
+            ["maxStops"] = maxStops, ["reverseSteps"] = reverse, ["runBack"] = runBack, ["maxVariables"] = maxVariables,
+            ["artifactDir"] = Path.GetFullPath(run.RunDirectory), ["ignoreIncompatibilities"] = ignore,
+        });
+        var table = data["invocationTable"]!.AsObject();
+        if (table["rows"] is JsonArray rows)
+        {
+            var t = (JsonObject)table.DeepClone();
+            t["rowTotal"] = rows.Count;
+            t["rows"] = new JsonArray(rows.Take(256).Select(r => r!.DeepClone()).ToArray());
+            t["truncated"] = rows.Count > 256;
+            table = t;
+        }
+        else table = (JsonObject)table.DeepClone();
+        return new JsonObject
+        {
+            ["event"] = ev,
+            ["stage"] = stage,
+            ["invocation"] = data["invocation"]!.DeepClone(),
+            ["trace"] = ShaderTraceFacts.WithContainer(data["trace"]!.AsObject()),
+            ["sourceLevel"] = data["sourceLevel"]?.DeepClone(),
+            ["sourceFile"] = data["sourceFile"]?.DeepClone(),
+            ["invocationTable"] = table,
+            ["start"] = data["start"]!.DeepClone(),
+            ["evaluateAtStart"] = data["evaluateAtStart"]?.DeepClone(),
+            ["breakpoints"] = data["breakpoints"]!.DeepClone(),
+            ["run"] = data["run"]!.DeepClone(),
+            ["reverse"] = data["reverse"]!.DeepClone(),
+            ["timings"] = data["timings"]?.DeepClone(),
+            ["session"] = data["session"]?.DeepClone(),
+            ["note"] = "One trace per call (rule 5). Positions are the next instruction to execute; variables are the state after the previous one. "
+                + "Breakpoints: PIX maps each source line to its instruction offsets (OFFSETS_FROM_SOURCE_LOCATION) and every offset is set; state missing_pdb = no source mapping without debug info, "
+                + "no_instructions = the line has no code. run.stops are successive Run (GO forward) stops; atEnd = the last instruction. "
+                + "evaluate[].text is PIX's Immediates text verbatim. reverse.steps step back one instruction each from the last stop; 'undone' lists what that instruction had written (before = the value it overwrote, null = not yet written); "
+                + "runBack is a backward Run to the previous breakpoint or the start. invocationTable is PIX's Invocations pane (one row per lane PIX traced).",
         };
     }
 }
