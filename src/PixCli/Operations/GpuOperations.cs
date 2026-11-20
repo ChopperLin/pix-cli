@@ -174,7 +174,7 @@ internal sealed class GpuEventsOperation : IOperation
         string cacheState;
         using (var run = GpuPixtool.Prepare(context, Spec.Name))
         {
-            string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-events", run.Capture.Sha256,
+            string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-events", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
                 run.Install.Admission!.Profile, "queue-" + Uri.EscapeDataString(queue ?? "default") + ".csv");
             if (!wantsCounters && File.Exists(cachePath))
             {

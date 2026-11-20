@@ -39,7 +39,7 @@ internal static class GpuApi
     /// <summary>All events of one queue (no API call data), cached per capture hash, build and queue.</summary>
     public static (JsonObject Queue, IReadOnlyList<GpuEvent> Events) LoadEvents(OperationContext context, GpuPixtool.Run run, uint? queueId)
     {
-        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api-events", run.Capture.Sha256,
+        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api-events", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
             run.Install.Admission!.Profile, "queue-" + (queueId?.ToString() ?? "default") + ".json");
         JsonObject data;
         if (File.Exists(cachePath))
@@ -191,7 +191,7 @@ internal static class GpuApiInventory
 {
     public static JsonObject Load(OperationContext context, GpuPixtool.Run run, string op)
     {
-        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api", run.Capture.Sha256,
+        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
             run.Install.Admission!.Profile, op.Replace('.', '-') + ".json");
         if (File.Exists(cachePath))
         {

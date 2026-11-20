@@ -618,3 +618,87 @@ PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080, driver 32.0.16.1742. Fixtur
   0.5–0.9 s, analysis 1.2–1.7 s, then the requests in milliseconds. Some runs took a further
   ~12 s between the response and process exit, as did `gpu.mesh` in the same period; this was not
   investigated.
+
+## Batch C (2026-11-19)
+
+G1.3 full object inventory, G2.4 descriptor heaps, G3.8 heaps/memory, G5.5 LOD stats. PIX 2610.28
+(`WinPIX_release_2610.28001`), RTX 5080, driver 32.0.16.1742. Fixtures: `fixture-gpu.wpix`, a new
+`fixtures/d3d12-heap-fixture` capture (`heap-fixture-gpu.wpix`, 327,821 bytes, SHA-256 `792e4d3b…`,
+left in `.local/ws-agentC/fixtures/`; copy it into `.local/fixtures/` to enable its test), and
+DLSSRR-OFF. Every run left no `WinPix*` process behind.
+
+- **L2 without a replay.** `Session.Open(..., startAnalysis: false)` opens the document and waits
+  for `CaptureDocument.IsOpenRequestComplete` (nothing else waits for the engine's open request
+  when no analysis starts). PIX's API-object and descriptor-heap requests answer without an
+  analysis (their GUI classes set `RequiresAnalysisRunning = false`). The analysis lock is still
+  taken. Session: fixture ~1.9 s, DLSSRR-OFF ~5.5–7 s (open 4.3–5.8 s).
+- **dxdiag under a no-analysis host.** PIX starts `dxdiag.exe` (and a `WinPixEngineHost.exe`) as
+  descendants of the host. Without an analysis, dxdiag outlives the host by ~15 s and holds the
+  inherited stdio pipes, so the CLI's bounded runner waited: a 2.8 s host run took 16–21 s end to
+  end. The host now ends its own `dxdiag.exe` / `WinPixEngineHost.exe` descendants (started after
+  it) right after writing the response, only for no-analysis sessions: 2.8 s end to end. Sessions
+  with an analysis did not show the delay and are unchanged.
+- **`PIX_OP_GET_API_OBJECTS`** (public `GetApiObjsRequest`): `uint count`, per object
+  `ApiObjType` (int), UTF-16 name, `ApiObjInfo` {ulong id, ulong address, uint size; 24 bytes with
+  Pack 8}, and for resources `ApiObjInfoResource` {width, height, depthOrArraySize, mipLevels} +
+  UTF-16 dimension ("Buffer", "Image (2D)"). The blob is consumed exactly: fixture 1,248 bytes / 17
+  objects, DLSSRR-OFF 11,951,866 bytes / 92,675 objects (request 186 ms). Address and size are 0 for
+  every object on both captures (passed through raw). Fixture: the RTV and DSV descriptor heaps,
+  `FixtureBackBuffer0` and the released `FixtureCheckerUpload` are absent; the two command lists
+  (4, 17) have no name although main.cpp names one. DLSSRR-OFF by type: RESOURCE 91,156,
+  DXR_STATE_OBJECT 334, ROOT_SIGNATURE 322, GFX_PIPELINE_STATE 305, HEAP 250,
+  COMPUTE_PIPELINE_STATE 170, COMMAND_ALLOCATOR 52, COMMAND_LIST 52, DESCRIPTOR_HEAP 15, FENCE 10,
+  COMMAND_QUEUE 3 (1 "Graphics CommandQueue", 5 "Copy Queue", 92000 "Compute Queue 1"),
+  COMMAND_SIGNATURE 3, DEVICE 1, QUERY_HEAP 1, SHARED_OBJECT 1. Its resources and heaps equal the PIX
+  API's `GetD3D12ApiObjects` (91,406) by id, type and name.
+- **`PIX_OP_GET_API_OBJECT`** (blob: ulong object id): a data-element grid (`int count`, per row
+  uint level, ASCII name, typed value, `PixNavLink`), one chunk. Values arrive as display strings
+  (e.g. `Type = DIRECT`, `MaxLOD = FLT_MAX`); links point to API objects (`obj#11`) or engine
+  resources (`res#5` = shader). Fixture PSO 10: 165 rows / 10,320 bytes; root signature 60 rows;
+  queue 5 rows. `PixDataElementRequest` grids arrive as partial responses plus a final one; the host
+  collects every chunk and requires each to be consumed exactly. `ELEMENT_TYPE_NULLABLE_UINT64`
+  (not handled by PIX's own `BlobParser.ParseElement`) fails closed; it was not observed.
+- **Descriptor heaps.** `PIX_OP_GET_AVAILABLE_DESCRIPTOR_HEAPS` (no blob): `uint count`, per heap
+  UTF-16 label (`obj#13 (FixtureSrvUavHeap)`), ulong id, uint descriptor count, which is 0xFFFFFFFF
+  for every heap on both captures. Only shader-visible heaps are listed (fixture: 13 only).
+  `PIX_OP_GET_DESCRIPTOR_HEAP_CONTENT` with `PixOpHeapContent` {uint GlobalId, ulong ApiObjectId}
+  (16 bytes): a grid with UTF-16 names, one chunk per heap even at 5,784,155 rows; one level-0 row
+  per descriptor named `<index> - <kind>` (SRV, UAV, CBV, Sampler, Acceleration Structure,
+  Uninitialized), value = engine resource (`res#N`), followed by its fields (Format, ViewDimension,
+  Desc…, `pResource` linking the API object). Rows are numbered 0..n-1 in order. DLSSRR-OFF at draw
+  347: 15 heaps, 12.7 M rows in all, content of all 15 in 32 s (8.6–14.8 s per 950,272-descriptor
+  heap); row counts equal the sizes the app put in the names (`CreateUNIHeap_0_950272`).
+- **PIX API side of G2.4.** `IPixD3D12DescriptorHeap` is in the headers but not projected by
+  PixApiCsExt; pix-api-host declares it with the header's GUID. It is never reached:
+  `GetDescriptorHeap` answers 0x80070490 for every binding (fixture draw and dispatch), both on the
+  static document and with a running analysis. `GetDescriptorHeapIndex` is set for descriptor-table
+  bindings (fixture SRV 0, UAV 1; DLSSRR-OFF draw 347 SRVs 2344–2346 …). `gpu.descriptor-heaps`
+  compares each such binding's resource with the heap's descriptor at that index: fixture 1/1 at
+  GID 6 and GID 2; DLSSRR-OFF draw 347 heap 41652 5/5, heap 91740 0/5 (samplers are not compared).
+- **Heaps and memory (G3.8), PIX API static.** DLSSRR-OFF: 250 heaps (most 32 MiB DEFAULT,
+  alignment 65,536), 89,795 placed resources, identical from the heap side (`GetPlacedResource`)
+  and the resource side (`GetHeapId`/`GetHeapOffset`), 1,361 committed (DEFAULT 1,342, UPLOAD 16,
+  READBACK 3), 0 reserved; request 2.1 s (open 1.7 s). Placement is tight: 87,127 placed offsets are
+  not 64 KiB-aligned (heap 1679 `D3D12MABufferSuballocationPool`: 2,904 buffers packed at 128–256 B
+  granularity); no buffer extends past its heap. No two resources share an offset and no certain
+  byte ranges overlap. Every heap has exactly one tile map event (INITIAL_MAPPINGS at
+  `RecreateD3D12Resources`, index 1506) with 512 tiles and none mapped.
+  Heap fixture: both directions agree; same-offset group {AliasA, AliasB}; proven overlaps A–B and
+  B–C of 65,536 bytes; D none. Reserved texture: 4 tiles, 128×128 shape, 1 standard mip, no packed
+  mips; events INITIAL_MAPPINGS (3 tiles mapped: the app maps (0,1) every frame, so the captured
+  frame starts with it) and UPDATE at `UpdateTileMappings` (index 1, GID 2): region start (0,1), 1
+  tile, heap range start offset 2. Snapshot tiles name the other side of the mapping (heap side:
+  resource 5 with its coordinate; resource side: heap 4); `IPixTileMappingsMappedTile::GetHeapOffset`
+  reads 0, 1, 2 for heap tiles 0, 1, 2 (tile units, observed).
+- **Aliasing** is reported only where exact facts prove it: same heap offset, or intersecting byte
+  ranges where a buffer certainly occupies [offset, offset + Width) and a texture only its first
+  byte. The PIX API has no allocation size, so overlaps of texture tails are not detected.
+- **Residency:** the PIX API GPU-capture document exposes no MakeResident/Evict state, and no L2
+  GPU-capture request for it exists in 2610.28 (`GpuMemoryResourceBindingsRequest` is gone); the
+  residency lanes in the UI belong to timing captures.
+- **G5.5 LOD stats: unavailable on 2610.28.** No `LodStatsRequest` or LOD view type in
+  Microsoft.PIX.UI / Core / Engine.Typedefs; no LOD opcode in `PixOpcode` (1000–1193, 3000–3148,
+  3300); no "LodStats" / "LOD stats" / "LodUsage" string (ASCII or UTF-16) in any DLL/EXE of the
+  install; no LOD string in the UI's string literals or XAML. The only trace is
+  `Microsoft.PIX.Engine.TypeDefs.PixApiResourceDesc` (ResourceId, SizeBytes, …, ClampedCount,
+  MinLODCount, MinLOD), which no request in the UI references.

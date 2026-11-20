@@ -38,7 +38,7 @@ probing runs in parallel worktrees and is merged here.
 |---|---|---|---|
 | A | G2.7 PSO usage, G2.8 shader references, G1.4/G1.5 warnings and debug-layer messages, G4.1 mesh, G4.2 shader output | L2 (`src/PixL2Host`) | done |
 | B | G0.4 debug layer, G0.5 recapture, G0.6 export to C++, G0.7 replay CPU timing | pixtool | done (G0.7 needs a user-writable PIX copy) |
-| C | G2.4 descriptor heaps, G3.8 heaps/memory, G1.3 full object inventory, G5.5 LOD stats | API + L2 | parallel agent |
+| C | G2.4 descriptor heaps, G3.8 heaps/memory, G1.3 full object inventory, G5.5 LOD stats | API + L2 | done (G3.8 without residency; G5.5 unavailable in 2610.28) |
 | D | G4.3 shader debugging, G4.4 shader exceptions, G4.5 shader stats | L2 + API | done (G4.4 NaN/Inf only; G4.5 counts only) |
 | E | T1.4 thread lanes, T1.5 sample tree, T1.6 file IO, T1.7 memory, T2.1–T2.3 range/metrics/compare | timing SQLite / timing API / W | parallel agent |
 | F | X1–X4 acquisition (X1, X2, X4 done; X3 with batch E), G6.1–G6.4 ray tracing and work graphs (DXR fixture being built) | pixtool / API / L2 | X done; G6 parallel agent |
@@ -76,7 +76,7 @@ open 1.7 s. In order of payoff:
 | Replay | **Works on driver 617.42.** `gpu.export-target` on DLSSRR-OFF draw 347 succeeds (49 s). `gpu.replay-check` reports PIX's own verdict before any long replay (capture vs analysis GPU/driver). `gpu.resource` (G3.3/G3.4/G3.6) and `gpu.shader` (G2.6, HLSL source via analysis) work through the PIX API replay. `gpu.timing` waits on the performance-logging permission. |
 | Game capture | **Opens after migration.** 2610.28 needs `capture.upgrade` (~20 s per 3.3 GB). `gpu.events` closes on DLSSRR-OFF (20,980 events, 3,109 Global IDs). Replay-dependent atoms (`gpu.export-target`) hit `replay.device_removed` on this machine: capture RTX 5070 Ti / driver 617.42, analysis RTX 5080 / driver 610.88. Next: update the analysis driver (≥ 617.42) or replay on the capture machine. |
 
-130 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
+134 tests pass on 2610.28 (unit + fixture oracle + legacy-capture migration + PIX API host).
 
 P1 and P2 run in parallel. P1's `save-event-list` output is the oracle that P3 must match
 (same Global IDs, names, queues, timings) before any L2 atom is admitted.

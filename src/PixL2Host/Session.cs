@@ -37,7 +37,8 @@ internal sealed class Session : IDisposable
 
     public GpuBaseDocument Document => doc!;
 
-    public static Session Open(string capture, TimeSpan timeout, bool ignoreIncompatibilities, int analysisLockTimeoutMs)
+    /// <param name="startAnalysis">false: open the document only (no replay), for engine requests PIX itself sends without a running analysis.</param>
+    public static Session Open(string capture, TimeSpan timeout, bool ignoreIncompatibilities, int analysisLockTimeoutMs, bool startAnalysis = true)
     {
         var s = new Session(timeout);
         try
@@ -48,7 +49,13 @@ internal sealed class Session : IDisposable
             s.Timed("detachLayoutMs", s.DetachLayout);
             s.Timed("preflightMs", () => s.Preflight(capture));
             s.Timed("openMs", () => s.OpenDocument(capture));
-            s.Timed("startAnalysisMs", () => s.StartAnalysis(ignoreIncompatibilities));
+            if (startAnalysis) s.Timed("startAnalysisMs", () => s.StartAnalysis(ignoreIncompatibilities));
+            else
+            {
+                EngineReaper.Requested = true;
+                s.Timed("openCompleteMs", s.WaitOpenComplete);
+                s.Steps["analysis"] = "not started (no replay)";
+            }
             return s;
         }
         catch
@@ -180,6 +187,17 @@ internal sealed class Session : IDisposable
             throw new HostException(ignoreIncompatibilities ? "replay.failed" : "replay.failed_or_incompatible",
                 $"PIX analysis did not start: {hr.ErrorCodeName} ({hr})", new JsonObject { ["hresult"] = $"0x{hr.ErrorCode:X8}" });
         Steps["analysisDevice"] = Ui(() => doc!.ActiveAnalysisDevice?.ToString(), "analysis device");
+    }
+
+    /// <summary>Without StartAnalysis nothing else waits for the engine's open request: the GUI's views wait for IsOpenRequestComplete.</summary>
+    private void WaitOpenComplete()
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (!Ui(() => doc!.IsOpenRequestComplete, "open complete"))
+        {
+            if (sw.Elapsed > timeout) throw new HostException("l2.timeout", "PIX did not complete the capture's open request in time.");
+            Thread.Sleep(50);
+        }
     }
 
     public RawEngineRequest Send(PixOpcode op, byte[] blob)
