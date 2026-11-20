@@ -98,6 +98,9 @@ public sealed class ApiHostRunner
             throw new PixCliException(ErrorCodes.ApiHostFailed, $"Unexpected host response schema '{response["schema"]}'.", null, details);
         invocation["hostKind"] = kind.Name;
         invocation[kind.IdentityKey] = response[kind.IdentityKey]?.DeepClone();
+        // GPU driver error events during the host run (evidence only; see GpuDriverEvents).
+        var driverEvents = GpuDriverEvents.Query(result.StartedUtc, result.EndedUtc);
+        if (GpuDriverEvents.Any(driverEvents)) invocation["gpuDriverEvents"] = driverEvents;
         if (response["ok"]?.GetValue<bool>() == true)
             return new Result(response["data"]!.DeepClone().AsObject(), invocation);
 
@@ -105,6 +108,13 @@ public sealed class ApiHostRunner
         details["hostError"] = error.DeepClone();
         string code = error["code"]?.GetValue<string>() ?? "";
         string message = error["message"]?.GetValue<string>() ?? $"{kind.Name} request failed.";
+        if (GpuDriverEvents.Any(driverEvents) && code is "replay.device_removed" or "replay.failed" or "replay.failed_or_incompatible" or "perf.collection_failed" or "l2.request_failed")
+        {
+            details["gpuDriverEvents"] = driverEvents;
+            throw new PixCliException(ErrorCodes.ReplayGpuReset,
+                $"The GPU driver logged {driverEvents["total"]} error event(s) during the {kind.Name} run, which failed with {code}: {message}",
+                PixCliException.RecoveryAction("inspect_gpu_driver_events", "details.gpuDriverEvents lists the driver's events in the run window; details.hostError is PIX's own failure."), details);
+        }
         throw code switch
         {
             "capture.needs_migration" => new PixCliException(ErrorCodes.CaptureNeedsMigration, message,

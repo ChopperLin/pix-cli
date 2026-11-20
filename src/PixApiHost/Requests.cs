@@ -21,6 +21,8 @@ internal static class Requests
         // Capture-free requests (connection to the local machine): no document is opened.
         if (op == "connection.processes") return Connection.Processes();
         if (op == "connection.system-monitor") return SystemMonitor.Run(request);
+        if (op == "connection.d3d-settings") return DeviceSettings.D3DSettings();
+        if (op == "connection.power-states") return DeviceSettings.ConnectionPowerStates();
         string capture = request["capture"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.capture is required.");
         if (!Path.IsPathFullyQualified(capture))
             throw new HostException("host.usage", "request.capture must be an absolute path (pixapi treats relative paths as missing).");
@@ -60,6 +62,9 @@ internal static class Requests
             "gpu.raytracing-state" => RaytracingState.Get(doc, Queues(doc), request),
             "gpu.work-graph-state" => WorkGraphState.Get(doc, Queues(doc), request),
             "gpu.accessed-resources" => AccessedResources.Get(doc, Queues(doc), request),
+            "gpu.screenshot" => DeviceSettings.Screenshot(doc, request),
+            "gpu.power-states" => DeviceSettings.AnalysisPowerStates(doc, request),
+            "gpu.shader-analysis" => ShaderAnalysis.Get(doc, Queues(doc), request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;

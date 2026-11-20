@@ -27,7 +27,20 @@ internal static class GpuApi
         request["capture"] = Path.GetFullPath(run.CopyPath);
         var result = new ApiHostRunner(run.Install, run.RunDirectory).Run(label, request, run.Timeout);
         context.Provenance["apiHost"] = result.Invocation.DeepClone();
+        GpuDriverWarning(context, result.Invocation);
         return result.Data;
+    }
+
+    /// <summary>A GPU driver error during a PIX run makes replayed values suspect: kept as an explicit warning, never dropped.</summary>
+    public static void GpuDriverWarning(OperationContext context, JsonObject invocation)
+    {
+        if (invocation["gpuDriverEvents"] is not JsonObject ev) return;
+        context.Warnings.Add(new JsonObject
+        {
+            ["code"] = "gpu.driver_errors_during_run",
+            ["message"] = $"The GPU driver logged {ev["total"]} error event(s) while PIX ran this request; replayed values from this run may be wrong (one PIX API counter read during such a burst returned ok with CS Invocations 0 at a 64-thread Dispatch).",
+            ["gpuDriverEvents"] = ev.DeepClone(),
+        });
     }
 
     public static uint? ParseQueueId(OperationContext context)

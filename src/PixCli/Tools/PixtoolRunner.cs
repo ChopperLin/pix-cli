@@ -133,6 +133,15 @@ public sealed partial class PixtoolRunner
         {
             details["captureDevice"] = LogFact(log, "Capture device: ");
             details["analysisDevice"] = LogFact(log, "Analysis device: ");
+            details["removalReason"] = GpuDriverEvents.RemovalReason(log);
+            var driverEvents = GpuDriverEvents.Query(inv.Process.StartedUtc, inv.Process.EndedUtc);
+            details["gpuDriverEvents"] = driverEvents;
+            if (GpuDriverEvents.Any(driverEvents))
+                throw new PixCliException(ErrorCodes.ReplayGpuReset,
+                    $"The GPU driver logged {driverEvents["total"]} error event(s) (first: {driverEvents["events"]![0]!["provider"]} {driverEvents["events"]![0]!["id"]}) while pixtool replayed, and the replay device was removed ({details["removalReason"]?["name"] ?? "reason not logged"}).",
+                    PixCliException.RecoveryAction("inspect_gpu_driver_events",
+                        "details.gpuDriverEvents lists the driver's events in the replay window; details.removalReason is PIX's log line. The capture/analysis devices are in details."),
+                    details);
             throw new PixCliException(ErrorCodes.ReplayDeviceRemoved,
                 "Replay removed the GPU device (DXGI_ERROR_DEVICE_REMOVED); PIX could not replay this capture on this machine.",
                 PixCliException.RecoveryAction("replay_on_matching_gpu",
