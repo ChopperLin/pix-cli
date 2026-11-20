@@ -1227,3 +1227,56 @@ PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080; fixture `fixture-gpu.wpix` 
   point's `PixGpuBufferDesc` carries the view offset, stride and element count the viewer shows.
   Shaders without reflection get PIX's fallback comment and `float data;`; the game's DXIL
   ShadowPass CBVs come back as unnamed cbuffers holding only padding.
+
+## Batch P (2026-11-20): page faults, PIX custom allocators, GPU residency, DirectStorage (T1.13, T1.15, T1.17, T1.18)
+
+New fixtures `fixtures/timing-memory-fixture` (modes pagefaults, pixalloc, residency, pressure) and
+`fixtures/directstorage-fixture` (DirectStorage 1.2.4 / 1.3.0 / 1.4.0-preview2); scripts and capture commands in
+their READMEs, captures under `.local/fixtures/timing-p` (tests: `PIX_CLI_TIMING_P_FIXTURES`, default the
+`timing-p` folder next to `PIX_CLI_TIMING_FIXTURES`). Every capture went through `timing.capture` (analysis lock).
+Oracle: `tools/probes/timing-p3s-oracle` gained sections `pagefaults`, `residency`, `ds14`; `compare_p.py` compares
+the new atoms with P3S and PIX's MCP server record for record (all equal on 8 captures).
+
+**Page faults (T1.13).** `PageFaults(Id, ProcThreadId, FaultType, Timestamp, FaultingAddress, FaultedPageAddress)`,
+plain table, only with `CapturePageFaults:2`. `FaultType` = PIX's PageFaultQueryType (0 Transition, 1 DemandZero,
+2 CopyOnWrite, 3 GuardPage, 4 HardPageFault); `FaultingAddress` is the faulting instruction (inside the fixture
+exe), `FaultedPageAddress` the data page. Only title-process faults were recorded (8,170 = P3S over every thread).
+Kernel semantics seen: retouching VirtualUnlock-trimmed pages and first reads of a mapped section page are
+Transition; writes to a FILE_MAP_COPY view are CopyOnWrite; PAGE_GUARD pages fault as Transition (GuardPage only
+for thread-stack guards); fresh private pages are resolved in clusters (256 written pages → 46 DemandZero, the
+cluster size varies between runs, a pagefile section's pages are not clustered: 64 → 64). MCP has no page-fault tool.
+
+**PIX custom allocators (T1.15).** `PIXRecordMemoryAllocationEvent(id, base, size, metadata)` /
+`PIXRecordMemoryFreeEvent` (WinPixEventRuntime 1.0.240308001, `pix3_win.h`) land in `CpuMemoryEvent` with
+AllocatorId 32 + id ("CustomAlloc id"; GUI pivot "Title Allocator {id} Memory"), `Flags` = metadata, rows equal MCP
+tc_query_raw_memory_events_in_allocator; pairing by base (`timing.allocations`) = P3SAnalyzeMemoryAllocations.
+`--pix-alloc-events` (now an X3 switch) adds nothing to Capture Options, so presence is shown by CustomAlloc rows
+in `MemoryAllocatorInfo` and absence is `unknown`; `timing.memory` / `timing.allocations` / `timing.event-stacks`
+now accept captures that hold only custom-allocator events.
+
+**GPU residency (T1.17).** P3S `Query{ResidenceOperations,DemotedAllocations,AllocationMigrations,MemoryUsageSamples}Stored`
+were true exactly when the table had rows. On PC only the D3D12 runtime's MakeResident of each command allocator is
+stored (`ObjectType` 4, residency count 1; object fields `UniqueIdWithinType` / pid from `ApiObjects`): the explicit
+Evict / MakeResident / EnqueueMakeResident / SetResidencyPriority rounds (8 objects, 16 rounds) and a run 2 GiB over the
+RTX 5080's 15,209 MiB local budget (270 × 64 MiB referenced every round, usage 17,295 MiB) stored nothing in any of
+the five tables. The capture dialog has no residency option. Demotions / migrations / usage samples / snapshots
+(`GameUsed`, `PhysicalPageUsed`: Xbox title memory) are `not-stored`; their row decoding is unverified.
+
+**DirectStorage (T1.18).** All three runtime versions write the `DS14*` family; `DsQueue` / `DsBatch` / `DsRange` /
+`DsWorkBlock` stay empty (P3S QueryDsQueueInfos: none). `DS14Queue.ProcessId` / `DS14File.ProcessId` are `Processes`
+row ids. Operations are packed per queue like batch J1's ranges (instance id = row × 5000 + i), little-endian, a union
+keyed by the type byte:
+- `DS14QueueRange.Operations`, 97 B: ProcThreadId u64 @8, Timestamp i64 @16, type u8 @96 (PIX's DS14QueueOpMarkerType
+  1..9); EnqueueRequest: RequestId @24, FileId @32, Offset @40, SourceSize u32 @80, UncompressedSize u32 @84, source /
+  destination type / compression u8 @92-94; status ops: StatusArrayHandle @24, StatusIndex u32 @32, HRESULT @36
+  (StatusCompleted); signal ops: FenceHandle @24, FenceValue @32; EnqueueBatch: fence @24/@32, NumRequests @40;
+  set-event ops: EventHandle @24. Bytes 0-7 and 48-79 were zero in every record (batch correlation, cancellation
+  tag, name, flags: P3S reports them 0 too).
+- `DS14ProcessingRange.Operations`, 59 B: RequestId @0, ProcThreadId @8 (DirectStorage's worker), begin @16, end @24,
+  type u8 @58 (DS14ProcessingOpMarkerType 1..13); FileIO: FileId @32, Offset @40; data stages: SourceSize @48,
+  UncompressedSize @52, compression @56, destination @57; RequestCompleted: HRESULT @32.
+GDeflate requests to a GPU buffer show GpuUpload + GpuDecompress (hardware decompression); memory destinations show
+CpuDecompress (copy out of staging). Requests cancelled before Submit complete with 0x800703E3 and no
+`DS14CancelledRequest` row; names, paths, status arrays and `DS14QueueHardware` were never stored.
+`DS14ActivitySummary` (no PIX query reads it) is a telemetry snapshot: `TotalBytesRead` = whole rounds × the file
+queue's 5,509,256 B, timestamped after the capture stop.

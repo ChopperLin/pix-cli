@@ -83,7 +83,10 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `timing.sample-tree` | timing SQLite | sample tree: top-down call tree, or per-function / per-module self and inclusive samples |
 | `timing.resolve-symbols` | PIX API | resolve callstack symbols on a run-local copy and write the symbolised capture to `--out` (effectful) |
 | `timing.file-io` | timing SQLite | file I/O lane: devices, operations, per-file totals |
-| `timing.memory` | timing SQLite | CPU allocators and raw alloc/free events |
+| `timing.memory` | timing SQLite | CPU allocators (incl. PIX custom allocators, "Title Allocator n") and raw alloc/free events |
+| `timing.page-faults` | timing SQLite | page-fault markers: each fault (thread, type, instruction and page address) or counts per thread and type |
+| `timing.gpu-residency` | timing SQLite | residence operations (MakeResident / Evict / PageIn / PageOut per API object), demotions, migrations, memory-usage samples; `not-stored` families explicit |
+| `timing.directstorage` | timing SQLite | DirectStorage queues, files, status arrays, queue-side and processing-side operations (file I/O, CPU / GPU decompression), activity summary |
 | `timing.health` | timing SQLite | Capture Details (OS, CPU, GPU, PIX version, options) and data health: lost ETW events, dropped data per family and lane, messages; complete/incomplete verdict |
 | `timing.inventory` | timing SQLite | processes, threads (all counts, priority and affinity history), cores (physical core, efficiency class) |
 | `timing.markers` | timing SQLite | PIX marker names and CPU / GPU marker instances (sub-type Standard / GpuBegin / GpuEnd) |

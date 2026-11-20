@@ -58,7 +58,7 @@ internal sealed class TimingMemoryOperation : IOperation
         using var db = TimingCommon.Open(context, Spec.Name);
         TimingTrack.Label(context, "MemoryAllocatorInfo, CpuMemoryEvent (virtual), MemoryUsageSamples");
         var sw = Stopwatch.StartNew();
-        var recording = TimingTrack.Recording(db, "CaptureVirtualAllocEvents", "CaptureHeapAllocEvents");
+        var recording = CustomAwareRecording(db);
         if (TimingTrack.NotRecorded(recording, view, "CPU memory allocation events") is { } absent) return absent;
 
         JsonObject result;
@@ -71,6 +71,7 @@ internal sealed class TimingMemoryOperation : IOperation
                 ["pid"] = TimingCommon.L(r["OSProcessId"]),
                 ["allocatorId"] = TimingCommon.L(r["AllocatorId"]),
                 ["kind"] = KindName(TimingCommon.L(r["AllocatorId"])),
+                ["displayName"] = DisplayName(TimingCommon.L(r["AllocatorId"])),
                 ["commitCount"] = TimingCommon.L(r["CommitCount"]),
                 ["decommitCount"] = TimingCommon.L(r["DecommitCount"]),
                 ["maxLeakSize"] = TimingCommon.L(r["MaxLeakSize"]),
@@ -89,6 +90,7 @@ internal sealed class TimingMemoryOperation : IOperation
                 ["pid"] = pid,
                 ["allocatorId"] = allocatorId,
                 ["kind"] = KindName(allocatorId),
+                ["displayName"] = DisplayName(allocatorId),
             };
             result["summary"] = Summary(events);
             result["window"] = window;
@@ -97,8 +99,29 @@ internal sealed class TimingMemoryOperation : IOperation
         result["recording"] = recording;
         result["timings"] = new JsonObject { ["queryMs"] = sw.ElapsedMilliseconds };
         result["note"] = "Raw events (not leak-paired), time-ordered by (timestamp, instanceId). flagsValue is raw: for VirtualAlloc it is the MEM_* bitfield (decoded in flags); " +
-                         "for HeapAlloc it was observed to hold the heap handle (allocations lie just above it), so it is not decoded.";
+                         "for HeapAlloc it was observed to hold the heap handle (allocations lie just above it), so it is not decoded; for CustomAlloc n it is the " +
+                         "metadata argument of PIXRecordMemoryAllocationEvent / PIXRecordMemoryFreeEvent, and n is their allocatorId.";
         return result;
+    }
+
+    /// <summary>PIX's GUI name for an allocator: "Title Allocator n" for CustomAlloc n (CustomAllocPivotTableName), else the kind.</summary>
+    public static string DisplayName(long allocatorId) =>
+        allocatorId >= 32 ? "Title Allocator " + (allocatorId - 32).ToString(CultureInfo.InvariantCulture) : KindName(allocatorId);
+
+    /// <summary>
+    /// Whether CPU memory events were recorded. VirtualAlloc / HeapAlloc follow PIX's Capture Options; PIX
+    /// custom-allocator events (--pix-alloc-events) leave no Capture Options entry (observed on 2610.28), so their
+    /// presence is shown by CustomAlloc allocators in MemoryAllocatorInfo, and their absence stays unknown.
+    /// </summary>
+    internal static JsonObject CustomAwareRecording(TimingDatabase db)
+    {
+        var recording = TimingTrack.Recording(db, "CaptureVirtualAllocEvents", "CaptureHeapAllocEvents");
+        long custom = db.Scalar<long>("select count(*) from MemoryAllocatorInfo where AllocatorId >= 32");
+        if (custom > 0 && recording["state"]!.GetValue<string>() == "not-recorded") recording["state"] = "recorded";
+        recording["customAllocators"] = custom > 0
+            ? new JsonObject { ["state"] = "recorded", ["allocators"] = custom, ["basis"] = "CustomAlloc allocators present in MemoryAllocatorInfo" }
+            : new JsonObject { ["state"] = "unknown", ["allocators"] = null, ["basis"] = "no CustomAlloc allocator; PIX records no Capture Options entry for --pix-alloc-events, so 'not recorded' and 'no events' cannot be told apart" };
+        return recording;
     }
 
     internal sealed record Event(long InstanceId, long Timestamp, long BaseAddress, long Size, long Flags, long Tid, bool IsFree)

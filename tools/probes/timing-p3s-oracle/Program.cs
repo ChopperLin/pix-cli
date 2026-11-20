@@ -1,5 +1,5 @@
 // Usage: timing-p3s-oracle <run-local-copy.wpix> <section>...
-//   sections: facts dropped messages cores ecl cmdlists links-gpu links-cpu custom frames
+//   sections: facts dropped messages cores ecl cmdlists links-gpu links-cpu custom frames pagefaults residency ds14
 //   parameterised: hotpath:<ptid>:<start>:<end> (PIX's managed HotPath, the GUI "Calculate hot path"),
 //     thread-switches:<ptid>:<start>:<end>, core-switches:<core>:<start>:<end>, core-at:<ptid>:<t>[:<t>...]
 // Prints one JSON object {section: ...}. Never pass the caller's capture: PIX opens the file itself.
@@ -267,6 +267,48 @@ internal sealed class Oracle
                 var r = Call("QueryGpuFramesStored", new object[] { null });
                 Ok(r[0], "QueryGpuFramesStored");
                 return new JsonObject { ["stored"] = (bool)r[1], ["frames"] = J(Fetch("QueryGpuFrames", "GpuFrameInfo", 0, null, null, t0, t1)) };
+            }
+            case "pagefaults": // batch P (T1.13): QueryPageFaultsInThread for every thread of every process
+            {
+                var arr = new JsonArray();
+                foreach (var t in AllThreads())
+                    foreach (var f in Fetch("QueryPageFaultsInThread", "PageFaultInfo", 0, null, null, U(t, "ProcThreadID"), t0, t1)) arr.Add(J(f));
+                return arr;
+            }
+            case "residency": // batch P (T1.17): residence operations, demotions, migrations and the *Stored flags
+            {
+                bool Stored(string name) { var r = Call(name, new object[] { null }); Ok(r[0], name); return (bool)r[1]; }
+                return new JsonObject
+                {
+                    ["residenceOperationsStored"] = Stored("QueryResidenceOperationsStored"),
+                    ["demotedAllocationsStored"] = Stored("QueryDemotedAllocationsStored"),
+                    ["allocationMigrationsStored"] = Stored("QueryAllocationMigrationsStored"),
+                    ["memoryUsageSamplesStored"] = Stored("QueryMemoryUsageSamplesStored"),
+                    ["residenceOperations"] = J(Fetch("QueryResidenceOperations", "ResidenceQueryInfo", 0, null, null, t0, t1)),
+                    ["demotedAllocations"] = J(Fetch("QueryDemotedAllocations", "DemotedAllocationInfo", 0, null, null, t0, t1)),
+                    ["allocationMigrations"] = J(Fetch("QueryAllocationMigrations", "AllocationMigrationInfo", 0, null, null, t0, t1)),
+                };
+            }
+            case "ds14": // batch P (T1.18): DirectStorage queues, files, status arrays, queue-side and processing-side operations
+            {
+                var qs = new JsonArray();
+                foreach (var q in Fetch("QueryDS14QueueInfos", "DS14QueueInfo", 0, null, null))
+                {
+                    var o = J(q).AsObject();
+                    ulong id = U(q, "QueueID");
+                    o["queueOps"] = J(Fetch("QueryDS14QueueOpsInQueue", "DS14QueueOpInfo", 0, null, null, id));
+                    o["processingOps"] = J(Fetch("QueryDS14ProcessingOpsInQueue", "DS14ProcessingOpInfo", 0, null, null, id));
+                    o["queueOpsInRange"] = Fetch("QueryDS14QueueOpsInQueueRange", "DS14QueueOpInfo", 0, null, null, id, t0, t1).Length;
+                    o["processingOpsInRange"] = Fetch("QueryDS14ProcessingOpsInQueueRange", "DS14ProcessingOpInfo", 0, null, null, id, t0, t1).Length;
+                    qs.Add(o);
+                }
+                return new JsonObject
+                {
+                    ["queues"] = qs,
+                    ["files"] = J(Fetch("QueryDS14FileInfos", "DS14FileInfo", 0, null, null)),
+                    ["statusArrays"] = J(Fetch("QueryDS14StatusArrayInfos", "DS14StatusArrayInfo", 0, null, null)),
+                    ["legacyQueues"] = J(Fetch("QueryDsQueueInfos", "DsQueueInfo", 0, null, null)),
+                };
             }
             default:
                 return ParamSection(section);

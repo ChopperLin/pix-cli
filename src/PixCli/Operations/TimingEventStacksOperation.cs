@@ -61,7 +61,7 @@ internal sealed class TimingEventStacksOperation : IOperation
                     .Select(s => new Item(s.To == ptid ? "switch-in" : "switch-out", s.InstanceId, s.Timestamp, new JsonObject { ["core"] = s.Core })).ToList();
                 break;
             case "memory":
-                recording = TimingTrack.Recording(db, "CaptureVirtualAllocEvents", "CaptureHeapAllocEvents");
+                recording = TimingMemoryOperation.CustomAwareRecording(db);
                 if (TimingTrack.NotRecorded(recording, "items", "CPU memory allocation events") is { } a3) return a3;
                 items = db.Rows("select rowid id, Timestamp t, AllocatorId a, IsFree f, Size n from CpuMemoryEvent where +OSProcessId = $p and +OSThreadId = $t and +Timestamp >= $b and +Timestamp <= $e order by Timestamp, id",
                         ("$p", thread.Pid), ("$t", thread.Tid), ("$b", begin), ("$e", end))
