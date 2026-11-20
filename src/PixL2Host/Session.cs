@@ -31,7 +31,14 @@ internal sealed class Session : IDisposable
     private GpuBaseDocument? doc;
     private Mutex? analysisGate;
     private readonly TimeSpan timeout;
+    private readonly JsonArray pluginLog = new();
     public JsonObject Steps { get; } = new();
+
+    /// <summary>
+    /// Analysis adapter: PIX's adapter LUID as the PIX API lists it (gpu.replay-check adapters[].id).
+    /// null = PIX's own choice (the capture's adapter, else the first). Set per request.
+    /// </summary>
+    public static ulong? AdapterId { get; set; }
 
     private Session(TimeSpan timeout) => this.timeout = timeout;
 
@@ -49,6 +56,8 @@ internal sealed class Session : IDisposable
             s.Timed("detachLayoutMs", s.DetachLayout);
             s.Timed("preflightMs", () => s.Preflight(capture));
             s.Timed("openMs", () => s.OpenDocument(capture));
+            s.ObserveLog();
+            if (startAnalysis && AdapterId != null) s.Timed("selectAdapterMs", () => s.SelectAdapter(AdapterId.Value));
             if (startAnalysis) s.Timed("startAnalysisMs", () => s.StartAnalysis(ignoreIncompatibilities));
             else
             {
@@ -190,6 +199,55 @@ internal sealed class Session : IDisposable
             throw new HostException(ignoreIncompatibilities ? "replay.failed" : "replay.failed_or_incompatible",
                 $"PIX analysis did not start: {hr.ErrorCodeName} ({hr})", new JsonObject { ["hresult"] = $"0x{hr.ErrorCode:X8}" });
         Steps["analysisDevice"] = Ui(() => doc!.ActiveAnalysisDevice?.ToString(), "analysis device");
+        Steps["analysisAdapter"] = Ui(() => doc!.AnalysisAdapter == null ? null : new JsonObject
+        {
+            ["id"] = doc.AnalysisAdapterLuid,
+            ["name"] = doc.AnalysisAdapter.AdapterDescription,
+            ["chosenBy"] = AdapterId == null ? "pix-default" : "request",
+        }, "analysis adapter");
+        lock (pluginLog)
+            if (pluginLog.Count > 0) Steps["pixLogPluginLines"] = pluginLog.DeepClone();
+    }
+
+    /// <summary>
+    /// PIX's Output-view lines go to the stderr trace; the GPU-plugin and adapter lines (bounded) are
+    /// also kept, since they are PIX's only statement of which plugin the analysis loaded.
+    /// </summary>
+    private void ObserveLog() => Ui(() =>
+    {
+        doc!.LoggingService.MessageLogged += (_, e) =>
+        {
+            string line = e.LineLogged?.TrimEnd() ?? "";
+            Trace("pix-log " + line);
+            if (line.Length == 0) return;
+            if (!line.Contains("plugin", StringComparison.OrdinalIgnoreCase) && !line.Contains("AdapterSelector", StringComparison.Ordinal)
+                && !line.Contains("Starting analysis on", StringComparison.Ordinal)) return;
+            lock (pluginLog)
+                if (pluginLog.Count < 40) pluginLog.Add(line.Length > 400 ? line[..400] : line);
+        };
+        return true;
+    }, "observe log");
+
+    /// <summary>
+    /// The GUI's adapter selector: connect the analysis device (PIX then lists its adapters and picks
+    /// the capture's), then choose the requested one. StartAnalysis reuses the connection and sends
+    /// AnalysisAdapterLuid as PIX_ANALYSIS_PARAMS.Adapter, the id the PIX API lists.
+    /// </summary>
+    private void SelectAdapter(ulong id)
+    {
+        var task = Ui(() => doc!.EnsureAnalysisConnectedAsync(doc.AnalysisDevice), "connect analysis device");
+        if (!task.Wait(timeout)) throw new HostException("l2.timeout", "PIX did not connect the analysis device in time.");
+        if (task.Result.Failed)
+            throw new HostException("replay.failed", $"PIX could not connect the analysis device: {task.Result.ErrorCodeName} ({task.Result})",
+                new JsonObject { ["hresult"] = $"0x{task.Result.ErrorCode:X8}" });
+        var adapters = Ui(() => doc!.AnalysisAdapters.ToList(), "analysis adapters");
+        var list = new JsonArray(adapters.Select(a => (JsonNode)new JsonObject { ["id"] = a.Luid, ["name"] = a.AdapterDescription }).ToArray());
+        Steps["adapters"] = list;
+        var match = adapters.FirstOrDefault(a => unchecked((ulong)a.Luid) == id)
+            ?? throw new HostException("adapter.not_found", $"PIX lists no analysis adapter with id {id}.", new JsonObject { ["adapters"] = list.DeepClone() });
+        Ui(() => { doc!.SetAnalysisAdapter(match); return true; }, "set analysis adapter");
+        long chosen = Ui(() => doc!.AnalysisAdapterLuid, "analysis adapter luid");
+        if (unchecked((ulong)chosen) != id) throw new HostException("l2.unexpected_shape", $"PIX kept adapter {chosen} after selecting {id}.");
     }
 
     /// <summary>Without StartAnalysis nothing else waits for the engine's open request: the GUI's views wait for IsOpenRequestComplete.</summary>

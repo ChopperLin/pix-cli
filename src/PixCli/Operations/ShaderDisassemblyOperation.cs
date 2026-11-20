@@ -20,7 +20,7 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
 
     public OperationSpec Spec { get; } = new(
         "gpu.shader-disassembly",
-        "Shader IL / ISA at one draw/dispatch: IL disassembly (DXIL/DXBC) and ISA per hardware stage where the GPU plugin provides it, with IL/ISA-to-HLSL line mappings, resource uses per GPU instruction, compile options, compilation stats and IL type; one text paged by line, full texts/blobs/mappings written to the run directory. L2 (PIX internal requests, build-pinned). Replays.",
+        "Shader IL / ISA at one draw/dispatch: IL disassembly (DXIL/DXBC) and ISA where the analysis adapter's driver or GPU plugin provides it (--adapter-id), with IL/ISA-to-HLSL line mappings, resource uses per GPU instruction, compile options, compilation stats and IL type; one text paged by line, full texts/blobs/mappings written to the run directory. L2 (PIX internal requests, build-pinned). Replays.",
         "atom", "writesLocalArtifacts", GpuL2.Source,
         new[]
         {
@@ -31,6 +31,7 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
             new ParameterSpec("isa-index", "int", false, "Which ISA (hardware stage) entry --text isa pages.", "0"),
             Page.CursorParameter, Page.LimitParameter, GpuApi.QueueId,
             new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
+            GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },
         new[] { "G2.13" });
@@ -57,6 +58,7 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
         GpuL2.LabelEventSource(context);
         var request = new JsonObject { ["op"] = "gpu.shader-disassembly", ["globalId"] = gid, ["ignoreIncompatibilities"] = ignore };
         if (shaderId != null) request["shaderIds"] = new JsonArray(shaderId.Value);
+        GpuL2.AdapterId(context, request);
         var data = GpuL2.Request(context, run, "shader-disassembly", request);
 
         var atGid = data["shadersAtGlobalId"]!.AsArray().Select(s => s!.AsObject()).ToList();
@@ -89,7 +91,9 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
             ["artifactDirectory"] = Path.GetFullPath(dir),
             ["session"] = data["session"]?.DeepClone(),
             ["note"] = "PIX's shader viewer facts for the original capture (no edits). il.text is PIX's IL disassembly (DXIL as LLVM IR or DXBC assembly); "
-                + "isa[] lists the hardware-stage disassemblies the analysis adapter's GPU plugin returned (none = the plugin gave no ISA). "
+                + "isa.items[] lists the GPU disassemblies PIX returned for the analysis adapter (session.analysisAdapter; the text comes from its driver or GPU plugin, "
+                + "PIX may report hardwareStage NONE for real ISA); isa.state: available | unsupported_by_adapter (PIX's placeholder text, pixMessage) | empty_from_adapter | none_from_adapter. "
+                + "mappings.state and resourceUses.state: available | none_reported (PIX returned an empty list) | unavailable (PIX's mapping result failed); an empty list is never 'no uses'. "
                 + "Mappings are PIX's: il.line and gpu.line are 0-based line numbers of the respective text as PIX reports them; text items use 1-based 'line'. "
                 + "hlsl lines are 1-based source lines; lineStart 0 or a missing path means no source mapping (no PDB). Full texts, blobs and mappings are in artifactDirectory.",
         };
@@ -126,11 +130,16 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
             var isa = d["isa"]!.AsArray();
             // 2610.28 on a non-participating driver (RTX 5080 fixture and game): one entry, stage NONE,
             // address 0, no mappings, text "GPU disassembly requires a participating driver".
-            bool placeholder = isa.Count == 1 && isa[0]!["hardwareStage"]!.GetValue<string>() == "NONE" && isa[0]!["address"]!.GetValue<ulong>() == 0
-                && isa[0]!["mappings"]!.AsArray().Count == 0 && !isa[0]!["text"]!.GetValue<string>().Trim().Contains('\n');
+            // AMD Radeon iGPU (driver 32.0.13031.8021, no GPU plugin loaded): the driver's own ISA text, also one
+            // entry with stage NONE and address 0; for the mesh pipeline (modern fixture GID 17) the text is empty.
+            bool single = isa.Count == 1 && isa[0]!["hardwareStage"]!.GetValue<string>() == "NONE" && isa[0]!["address"]!.GetValue<ulong>() == 0
+                && isa[0]!["mappings"]!.AsArray().Count == 0;
+            bool empty = isa.Count > 0 && isa.All(x => x!["text"]!.GetValue<string>().Trim().Length == 0);
+            bool placeholder = single && !empty && !isa[0]!["text"]!.GetValue<string>().Trim().Contains('\n');
+            bool mapped = d["instructionMappingResult"]!["hresult"]!.GetValue<string>() == "0x00000000";
             o["isa"] = new JsonObject
             {
-                ["state"] = isa.Count == 0 ? "none_from_adapter" : placeholder ? "unsupported_by_adapter" : "available",
+                ["state"] = isa.Count == 0 ? "none_from_adapter" : empty ? "empty_from_adapter" : placeholder ? "unsupported_by_adapter" : "available",
                 ["pixMessage"] = placeholder ? isa[0]!["text"]!.GetValue<string>().Trim() : null,
                 ["items"] = new JsonArray(isa.Select((x, i) =>
                 {
@@ -146,13 +155,17 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
                         ["description"] = x["description"]!.DeepClone(),
                         ["address"] = x["address"]!.DeepClone(),
                         ["text"] = TextFacts(t, path),
-                        ["mappings"] = MappingFacts(maps, $"{prefix}.isa{i}.mappings.json"),
+                        ["mappings"] = MappingFacts(maps, $"{prefix}.isa{i}.mappings.json",
+                            maps.Count > 0 ? "available" : mapped ? "none_reported" : "unavailable"),
                     };
                 }).ToArray()),
             };
             var uses = d["resourceUses"]!.AsArray();
             o["resourceUses"] = new JsonObject
             {
+                // PIX returns the list empty both when the shader uses no resources and when the adapter provides
+                // no GPU instruction offsets (RTX 5080 placeholder, AMD iGPU without plugin): never read 0 as "none used".
+                ["state"] = uses.Count > 0 ? "available" : "none_reported",
                 ["total"] = uses.Count,
                 ["items"] = new JsonArray(uses.Take(64).Select(u => (JsonNode)new JsonObject
                 {
@@ -182,7 +195,8 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
                 ["ilType"] = ilType,
                 ["text"] = TextFacts(t, prefix + ".il.txt"),
                 ["mappingResult"] = il["mappingResult"]!.DeepClone(),
-                ["mappings"] = MappingFacts(maps, prefix + ".il.mappings.json"),
+                ["mappings"] = MappingFacts(maps, prefix + ".il.mappings.json",
+                    maps.Count > 0 ? "available" : il["mappingResult"]!["hresult"]!.GetValue<string>() == "0x00000000" ? "none_reported" : "unavailable"),
             };
         }
         return o;
@@ -249,11 +263,12 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
         ["path"] = Path.GetFullPath(path),
     };
 
-    private static JsonObject MappingFacts(JsonArray maps, string path)
+    private static JsonObject MappingFacts(JsonArray maps, string path, string state)
     {
         var hlsl = maps.Where(m => m!["hlsl"]!["lineStart"]!.GetValue<int>() > 0).ToList();
         return new JsonObject
         {
+            ["state"] = state,
             ["count"] = maps.Count,
             ["withHlslLine"] = hlsl.Count,
             ["hlslFiles"] = new JsonArray(hlsl.Select(m => m!["hlsl"]!["path"]?.GetValue<string>()).Where(p => p != null).Distinct().OrderBy(p => p, StringComparer.Ordinal).Select(p => (JsonNode)JsonValue.Create(p)!).ToArray()),

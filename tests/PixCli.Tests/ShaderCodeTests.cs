@@ -94,7 +94,7 @@ public class ShaderCodeFixtureTests
         Assert.Equal("cs_5_1", s["compileOptions"]!["target"]!.GetValue<string>());
         Assert.Equal("CSMain", s["compileOptions"]!["entryPoint"]!.GetValue<string>());
         Assert.Contains(s["shaderBlob"]!["container"]!["parts"]!.AsArray(), p => p!["fourcc"]!.GetValue<string>() == "SHEX");
-        // ISA comes from the GPU plugin: the RTX 5080 analysis adapter gives only PIX's placeholder.
+        // ISA comes from the adapter's driver or plugin: the RTX 5080 gives only PIX's placeholder (the AMD iGPU: AmdAdapterTests).
         Assert.Contains(s["isa"]!["state"]!.GetValue<string>(), new[] { "available", "unsupported_by_adapter" });
         var lines = d["text"]!["lines"]!.AsArray().Select(l => l!["text"]!.GetValue<string>()).ToList();
         Assert.Equal(s["il"]!["text"]!["lines"]!.GetValue<int>(), d["text"]!["total"]!.GetValue<int>());

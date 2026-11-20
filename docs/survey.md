@@ -1227,3 +1227,58 @@ PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080; fixture `fixture-gpu.wpix` 
   point's `PixGpuBufferDesc` carries the view offset, stride and element count the viewer shows.
   Shaders without reflection get PIX's fallback comment and `float data;`; the game's DXIL
   ShadowPass CBVs come back as unnamed cbuffers holding only padding.
+
+## Batch N (2026-11-20): second adapter (AMD Radeon iGPU), null SRV, OOB
+
+PIX 2610.28, fixtures `fixture-gpu.wpix` and `modern/fixture-modern.wpix` (both captured on the
+RTX 5080), replayed on the machine's AMD Radeon(TM) Graphics iGPU (`PCI\VEN_1002&DEV_13C0`, RDNA2
+GFX10_3, driver 32.0.13031.8021) with `--adapter-id` and `ignore-incompatibilities` (PIX's verdict:
+"created on a different GPU"). No device removal or reset on either fixture.
+
+- **Adapter ids are LUIDs.** The PIX API's adapter id (`gpu.replay-check` adapters[].id) equals the
+  GUI's `AdapterListEntry.Luid` and `PIX_ANALYSIS_PARAMS.Adapter`; it changes across reboots, so tests
+  resolve it by name. L2 now takes `--adapter-id` (`gpu.shader-disassembly`): the host does what the
+  GUI's adapter selector does: `EnsureAnalysisConnectedAsync(AnalysisDevice)` (PIX lists the
+  adapters and picks the capture's), then `SetAnalysisAdapter`, then `StartAnalysis` (which reuses the
+  connection and logs "Starting analysis on ... (luid N)"). An id PIX does not list fails closed
+  (`adapter.not_found` → `usage.invalid_argument`). Every L2 session now reports
+  `session.analysisAdapter` and PIX's Output-view plugin lines (`pixLogPluginLines`, bounded).
+- **No GPU plugin on the iGPU.** PIX's log on that adapter: "Loading GPU plugin...", "[Plugin][AMD][Info]
+  Loaded DLL from ...GPUPerfAPICounters-x64.dll", "[Plugin][AMD][Error] Location of registry variable
+  with GPU driver version was not found.", "PpiAmdRadeonPlugin-x64.dll does not support this adapter",
+  "No GPU plugin loaded." On the RTX 5080: "GPU plugin loaded. Name: NVIDIA ... GUID
+  5d71decb-e7d6-4d35-a282-533b7812ca7a". The plugin's own strings also require Adrenalin 26.9.2 or
+  newer for live shader profiling and list APU device ids only for Phoenix2 (gfx1103) and Gorgon
+  Point2 (gfx1152). Not tried: installing a different AMD driver (a system change).
+- **G2.13 ISA comes from the AMD driver, not the plugin.** `PIX_OP_GET_SHADER_DATA` returns real
+  GFX10_3 ISA (header with D3D12 shader hash, API PSO hash, driver pipeline hash; `asic`, `type`,
+  sgpr/vgpr counts, wave size, instructions with encodings), still one entry with stage NONE and
+  address 0, `hasWellKnownGpuDisassemblyFormat` false, no help URL. ISA is per pipeline: VS and HS of
+  the tessellation draw both return the merged hardware HS, DS returns the NGG hardware GS; the mesh
+  pipeline (GID 17) returns an empty text. GPU↔IL mappings fail with E_PIX_INLINE_SOURCE_NOT_SUPPORTED
+  (0x8ABC0033) on DXBC and on DXIL with embedded PDB, and the per-resource GPU instruction offsets
+  list is empty on every shader tried, so both are unavailable on both adapters of this machine.
+- **G4.5 / G5.2 / G5.4 on the iGPU.** Live profiling: `IsSupported` false with "The GPU plugin for the
+  analysis adapter could not be loaded: This feature is unavailable because a GPU Plugin wasn't
+  found for the current GPU." (RTX 5080: "does not support live shader profiling"). Occupancy:
+  0x8ABC0009 at `GetOccupancyTypes` (RTX 5080: catalog fine, `CollectOccupancy` 0x8ABC0076, the
+  permission, not worked around). Dr. PIX: the same 9 PIX experiments, none from a plugin; Quad
+  Histogram equals the RTX 5080 result (2,112 quads), 1x1 Viewport 0x8ABC0076. D3D pipeline
+  statistics work there and differ in one counter: GS Invocations 1 at the VS+PS draw (RTX 5080: 0).
+- **G2.9 null SRV is never invalid in PIX.** The GUI's invalid mark is `GpuPipelineResource.IsInvalid =
+  Hr.Failed` (the binding record's HRESULT; `ShowInvalid` filters on it). For `ResourceDescriptorHeap[7]`
+  (a null Texture2D SRV) the record is S_OK without and after `PIX_OP_GATHER_ACCESSED_RESOURCES`, with
+  no API object and engine resource res#17, the one placeholder PIX gives every null slot (0, 1, 2, 4,
+  7) of ModernResourceHeap. PIX's warning ids have no null-descriptor warning; the modern capture has 0
+  dynamic-analysis warnings. Reading a null descriptor is defined D3D12 behaviour (zeros), so there is
+  nothing for PIX to flag.
+- **G2.9 out-of-bounds stays untested (no TDR-safe variant).** PIX's out-of-bounds records come from
+  its access-tracking instrumentation (DXC `lib/DxilPIXPasses/DxilShaderAccessTracking.cpp`): an index
+  at or past the tracked limit makes PIX write the instruction ordinal to record 0 of its own tracking
+  UAV, but the shader's real descriptor fetch keeps the original index (nothing is clamped). For heap
+  indexing the limit is the tracking region, i.e. the heap's size, so any index PIX would report reads
+  past the heap, into memory whose contents the driver decides. Root-signature
+  tables are compared against the declared range (`numSlots`), so a range overrun that stays inside an
+  initialized heap would be caught. That relies on the driver reading table descriptors in place,
+  though: RS 1.1 static descriptors let a driver copy or prefetch only the declared range. All of these
+  are spec-undefined, can fault, and were not added to the fixture.
