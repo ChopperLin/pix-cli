@@ -87,6 +87,7 @@ public class CaptureFileTests
     [InlineData(new byte[] { 0x47, 0x46, 0x58, 0x41, 0, 0, 0, 0 }, CaptureKind.GpuCapture)]
     [InlineData(new byte[] { 0x50, 0x4B, 0x03, 0x04 }, CaptureKind.Zip)]
     [InlineData(new byte[] { 0x09, 0x92, 0x12, 0x14 }, CaptureKind.LegacyTimingCapture)]
+    [InlineData(new byte[] { 0x6D, 0x44, 0x70, 0x47, 1, 0, 0, 0 }, CaptureKind.DxDump)]
     [InlineData(new byte[] { 1, 2, 3, 4 }, CaptureKind.Unknown)]
     public void ClassifiesByTag(byte[] head, CaptureKind expected) =>
         Assert.Equal(expected, CaptureFile.Classify(head));

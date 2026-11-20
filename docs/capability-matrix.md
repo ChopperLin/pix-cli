@@ -9,13 +9,14 @@ family, with the cheapest admissible source:
 | Source tier | Meaning | Support status |
 |---|---|---|
 | **P** — `pixtool.exe` | Documented PIX CLI. Reuse; do not re-implement. | Official |
+| **DX** — `DxDmp.exe` | Documented PIX DX dump CLI shipped with 2610.28 (`--output json`, one command per dump section, `Tools\DxDmp\agent-kit`). Static read of a `.dxdmp`; no replay. Reuse; do not re-implement. Provenance `dxdmp` with DxDmp.exe file version. | Official |
 | **S** — Timing SQLite | Timing captures are SQLite; `PixStorage.dll` extension expands compressed tables. | Official description, explicitly "not a supported API" |
 | **API** — PIX API SDK | `pixapi.dll` / `PixApiCsExt.dll` (net10.0), documented headers and Doxygen shipped with 2610.28 (`IPixFactory` → capture, timing, connection, DX dump, shader profiling documents). | Official, documented |
 | **API-x** — PIX API experimental | `PixApiCsExt.experimental.dll` (`Microsoft.PIX.Internal.*`), e.g. shader debugging traces. | Shipped, marked experimental |
 | **L2** — internal requests | Hosting `Microsoft.PIX.UI`/`Core` request types against `WinPixEngineHost.exe`, found by probing. Only for facts neither pixtool nor the PIX API exposes. | Unsupported, exact-build pinned |
 | **W** — wrapper | Derived only from other atoms (join, filter, compare). Creates no new facts. | n/a |
 
-Order of preference (rule 1): **P / S → API → API-x → L2.** PIX API candidates come from the
+Order of preference (rule 1): **P / DX / S → API → API-x → L2.** PIX API candidates come from the
 2610.28 headers (survey "PIX API SDK"); several `PIX_EVENT_INFO` fields are undocumented, so every
 API atom must first match the pixtool oracle. L2 request names come from reflecting PIX 2505.30
 and are leads only; the 2505.30 `Microsoft.PIX.Automation` facade no longer ships.
@@ -62,11 +63,11 @@ Each row has exactly one status:
 | G7 — editing and visualizers | 3 | 1 | 1 |
 | S — shader analysis document | 1 | 1 | 1 |
 | T — timing capture | 39 | 38 | 37 |
-| D — TDR/DRED dump | 10 | 10 | 0 |
+| D — TDR/DRED dump | 10 | 10 | 4 |
 | O — other documents and live tools | 4 | 1 | 1 |
-| **Total** | **126** | **120** | **105** |
+| **Total** | **126** | **120** | **109** |
 
-Before the GUI inventory the ledger read 56 / 63; batches I, J1 and J2 (2026-11-20) took it to 75 / 117, batches K, L, M and T to 90 / 121, batches N, O, P and Q to 105 / 121. "Verified, partial" rows count as verified; their
+Before the GUI inventory the ledger read 56 / 63; batches I, J1 and J2 (2026-11-20) took it to 75 / 117, batches K, L, M and T to 90 / 121, batches N, O, P and Q to 105 / 121; G7.1 left the target set (user decision) and batch R (DX dumps via DxDmp.exe) took it to 109 / 120. "Verified, partial" rows count as verified; their
 missing GUI fields are now separate rows (see [GUI inventory](gui-inventory.md), field-level gaps).
 G0.5 and G0.7 have no GUI surface (pixtool extras) but stay counted.
 
@@ -244,23 +245,24 @@ GPU/driver (see survey).
 
 ## D — TDR / DRED dump
 
-| ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
-|---|---|---|---|---|---|---|
 Split along the 2610.28 TDR document's views (`TDRDumpDocument`; the UI reads only the PIX API,
-the `PIX_OP_GET_TDR_DUMP_*` opcodes are unused). All rows need one TDR fixture.
+the `PIX_OP_GET_TDR_DUMP_*` opcodes are unused). Source since batch R: `DxDmp.exe` (DX tier), with
+`IPixDxDumpFileDocument` (PIX API) as the test oracle. Fixture: one WER `D3DDeviceErrorDxDmp` of a PIX
+replay of `fixtures/d3d12-fixture` on the RTX 5080 (driver 32.0.16.1742, tier NotSupported, minimal
+fidelity); sections it lacks close only their absent path.
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| D1 | Summary | Error bucket, engine / hardware statuses, queue status, DRED info (version, device state, removed reason, breadcrumb and page-fault modes) | API | `IPixFactory::OpenDxDumpFileDocument` → `GetDeviceErrorBucket`, `GetHardwareStatuses`, `GetDeviceRemovedExtendedData` | P2 | probe-lead (no fixture) |
-| D2 | Event List | Driver events and DRED auto-breadcrumbs: index, name, status, correlated resources and shaders | API | `IPixPostmortemEvent`, `IPixPostmortemD3D12ApiEvent` | D1 | probe-lead (no fixture) |
-| D3 | Page Faults | Faulting GPU VA, type, access, queue; allocations near the fault; resource timeline | API | `IPixPostmortemPageFault` | D1 | probe-lead (no fixture) |
-| D4 | Shader Waves + Autos | Waves and lanes: status, stage, shader hash, IP, location, exceptions; variables of a wave | API | `IPixShaderWave`, `IPixShaderLane`, `IPixShaderVariable` | D1 | probe-lead (no fixture) |
-| D5 | Shaders | Shader list, resolution status, source / disassembly, offending locations (resolving PDBs depends on search paths) | API | `IPixShaderNode`, `IPixShaderDebuggingData` | D4 | probe-lead (no fixture) |
-| D6 | Resources | Resource fields and resource event timeline (time, event type, size, GPU VA) | API | `IPixPostmortemD3D12Resource`, `IPixPostmortemResourceEvent` | D1 | probe-lead (no fixture) |
-| D7 | D3D12 API Objects | Object tree | API | `IPixDxDumpFileDocument` objects | D1 | probe-lead (no fixture) |
-| D8 | GPU State | Driver state tables with dynamic columns | API | `IPixGpuStateTable(Row)`, `GetD3DState` | D1 | probe-lead (no fixture) |
-| D9 | File Details | File, application, device config (debug layer, GBV, DRED flags), driver dump options, caps, adapter, OS, CPU, memory | API | `IPixDxDumpFileDocument` | D1 | probe-lead (no fixture) |
-| D10 | Application Blobs | Application-provided blobs | API | `IPixApplicationBlob` | D1 | probe-lead (no fixture) |
+| D1 | Summary | Error bucket, engine / hardware statuses, queue status, DRED info (version, device state, removed reason, breadcrumb and page-fault modes) | DX | DxDmp `summary --full`, `journal`, `queues`, `dred`, `gpu-status`; oracle `IPixFactory::OpenDxDumpFileDocument` → `GetDeviceErrorBucket`, `GetDeviceErrorCode`, `GetBriefSummary` | P2 | verified, partial (`dump.summary`: crash type hang, bucket "Device Hang (TDR)", D3D12_DEVICE_ERROR_DEVICE_HUNG, brief / detailed text, fidelity, driver-blob state and every content-map section classified present / empty / absent / unknown / parse_failed; `dump.journal`: 4 runtime journal entries; = PIX API bucket, error code, GUID, version, creation time, brief summary and journal; queue and hardware statuses (`dump.queues`, queues "unknown"), DRED info (`dump.dred`, absent) and GPU status (`dump.gpu-state`, absent) have no content on this NotSupported-tier driver) |
+| D2 | Event List | Driver events and DRED auto-breadcrumbs: index, name, status, correlated resources and shaders | DX | DxDmp `queues`, `events --queue`, `dred`; API `IPixPostmortemEvent`, `IPixPostmortemD3D12ApiEvent` | D1 | fixture-ready (`dump.queues`, `dump.events`, `dump.dred`: on the fixture queues / events are "unknown" and DRED absent, reported as such and never as an empty list (DxDmp answers `[]`, the API's GetQueues fails with E_PIX_GPU_PLUGIN_NOT_FOUND); `dump.events` checks the queue index first (DxDmp answers `[]` for any index); needs a dump with event markers or DRED) |
+| D3 | Page Faults | Faulting GPU VA, type, access, queue; allocations near the fault; resource timeline | DX | DxDmp `page-faults`, `dred` page fault, `resources --address`; API `IPixPostmortemPageFault` | D1 | fixture-ready (`dump.page-faults` absent-path verified (API GetPageFaults 0x8ABC0006); VA-to-resource resolution `dump.resources --address` verified on FixtureConstants; the resource timeline near a fault is not a DxDmp field; needs a page-fault dump) |
+| D4 | Shader Waves + Autos | Waves and lanes: status, stage, shader hash, IP, location, exceptions; variables of a wave | DX | DxDmp `waves [--filter faulting]`; API `IPixShaderWave`, `IPixShaderLane`, `IPixShaderVariable` | D1 | fixture-ready (`dump.waves` absent-path verified: summary's waveCount 0 is reported as no count; API GetWaves 0x8ABC0006, capabilities NONE; lanes and variables are not DxDmp commands; needs a GPU-dump-capable driver) |
+| D5 | Shaders | Shader list, resolution status, source / disassembly, offending locations (resolving PDBs depends on search paths) | DX | DxDmp `shader --wave --type ISA/IL/HLSL [--shader-object --pdb]`, `shader-fault-locations --wave`; API `IPixShaderNode`, `IPixShaderDebuggingData` | D4 | fixture-ready (`dump.shader` gates on the waves section: absent on the fixture; DxDmp itself prints a plain-text sentence there, not JSON; needs a dump with waves) |
+| D6 | Resources | Resource fields and resource event timeline (time, event type, size, GPU VA) | DX | DxDmp `resources [--address]`; oracle API `IPixPostmortemD3D12Resource` | D1 | verified, partial (`dump.resources`: 12 resources, the 7 named ones = main.cpp names, GPU VA, size, dimension, format, paged, address lookup; = PIX API resource collection in order (names, VA, size, dimension, format); textures carry VA 0 / size 0 in both, reported as addressRange absent; state empty; no resource events on this dump (API GetEvents count 0, DxDmp has no event field); DxDmp gives no API object id for a resource) |
+| D7 | D3D12 API Objects | Object tree | DX | DxDmp `api-objects`; oracle API `IPixDxDumpFileDocument::GetApiObjects` | D1 | verified (`dump.api-objects`: 68 objects, id, name, type, paged; = PIX API in order (ids 0-67, names with null / "" = DxDmp's "(unnamed)", types); the 12 Fixture* names are main.cpp's) |
+| D8 | GPU State | Driver state tables with dynamic columns | DX | DxDmp `gpu-state`, `gpu-status`; API `IPixGpuStateTable(Row)`, `GetD3DState` | D1 | fixture-ready (`dump.gpu-state` absent-path verified for tables and GPU status (API GetGpuStateTables 0x8ABC0006, GetGpuStatus ""); tables are passed through as DxDmp prints them; needs a GPU-dump-capable driver) |
+| D9 | File Details | File, application, device config (debug layer, GBV, DRED flags), driver dump options, caps, adapter, OS, CPU, memory | DX | DxDmp `file-metadata`, `application`, `device-config`, `driver-config`, `feature-caps`, `adapter`, `os-info`, `cpu-info`, `memory`; oracle API `IPixDxDumpFileDocument` | D1 | verified, partial (`dump.file-details`: all nine; device flags decoded with the SDK names (SHADER_INSTRUMENTATION_ENABLED plus unnamed 0x40000000: no debug layer, GBV or DRED); tier NotSupported, NO_OVERHEAD; = PIX API GUID, driver version (packed u64), tier, options; DxDmp omits fields the API has: OS update build revision, CPU vendor / family strings, adapter preemption granularity) |
+| D10 | Application Blobs | Application-provided blobs | DX | DxDmp `blobs [--out-dir]`; API `IPixApplicationBlob` | D1 | fixture-ready (`dump.blobs`, `--out-dir` effectful: absent on the fixture, nothing written and --out-dir not created; the PIX API returns 0 blobs, i.e. the API does not separate absent from empty here; needs a title that writes blobs) |
 
 ## O — other documents and live tools
 
