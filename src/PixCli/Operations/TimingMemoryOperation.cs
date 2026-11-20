@@ -135,7 +135,7 @@ internal sealed class TimingMemoryOperation : IOperation
         ["freedBytes"] = events.Where(e => e.IsFree).Sum(e => e.Size),
     };
 
-    private static (long Pid, long AllocatorId) ResolveAllocator(OperationContext context, TimingDatabase db)
+    internal static (long Pid, long AllocatorId) ResolveAllocator(OperationContext context, TimingDatabase db)
     {
         long pid, allocatorId;
         if (TimingTrack.GetLong(context, "allocator") is long packed)
