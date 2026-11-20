@@ -51,7 +51,7 @@ internal sealed class TimingAllocationsOperation : IOperation
         using var db = TimingCommon.Open(context, Spec.Name);
         TimingTrack.Label(context, "CpuMemoryEvent (virtual), MemoryAllocatorInfo, PixThreadCallstack (virtual), Stacks, PixCpuExecution (virtual), HeapFacts");
         var sw = Stopwatch.StartNew();
-        var recording = TimingTrack.Recording(db, "CaptureVirtualAllocEvents", "CaptureHeapAllocEvents");
+        var recording = TimingMemoryOperation.CustomAwareRecording(db);
         if (TimingTrack.NotRecorded(recording, view == "stack-tree" ? "nodes" : view, "CPU memory allocation events") is { } absent) return absent;
         var (pid, allocatorId) = TimingMemoryOperation.ResolveAllocator(context, db);
         var allocatorJson = new JsonObject

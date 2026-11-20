@@ -24,6 +24,7 @@ internal sealed class TimingCaptureOperation : IOperation
         ("virtual-alloc-events", "virtual-alloc-events", false, "VirtualAlloc/VirtualFree events."),
         ("heap-alloc-events", "heap-alloc-events", false, "Heap allocation events."),
         ("page-faults", "page-faults", false, "Page fault events."),
+        ("pix-alloc-events", "pix-alloc-events", false, "PIX memory allocation events (PIXRecordMemoryAllocationEvent / PIXRecordMemoryFreeEvent: custom allocators)."),
         ("stacks-for-all-processes", "stacks-for-all-processes", false, "Callstacks for every process, not just the target."),
     };
 
