@@ -44,10 +44,29 @@ internal sealed class Session : IDisposable
 
     public GpuBaseDocument Document => doc!;
 
+    /// <summary>
+    /// The one session of a gpu.l2-batch request (U3): while set, <see cref="Open"/> hands every batch
+    /// item this already-open document with its running analysis instead of starting PIX again, and
+    /// the item's Dispose leaves it open. Items still re-establish their own scope (resource table,
+    /// trace, Global ID) on it; only the open + StartAnalysis is shared.
+    /// </summary>
+    internal static Session? Shared { get; set; }
+
+    private bool ignoresIncompatibilities;
+
     /// <param name="startAnalysis">false: open the document only (no replay), for engine requests PIX itself sends without a running analysis.</param>
     public static Session Open(string capture, TimeSpan timeout, bool ignoreIncompatibilities, int analysisLockTimeoutMs, bool startAnalysis = true)
     {
-        var s = new Session(timeout);
+        if (Shared is { } shared)
+        {
+            if (!startAnalysis)
+                throw new HostException("host.usage", "A batch item asked for a session without analysis; batch items run on the batch's running analysis.");
+            if (ignoreIncompatibilities != shared.ignoresIncompatibilities)
+                throw new HostException("host.usage", "A batch item's ignoreIncompatibilities differs from the batch's.");
+            Trace("batch item on the shared session");
+            return shared;
+        }
+        var s = new Session(timeout) { ignoresIncompatibilities = ignoreIncompatibilities };
         try
         {
             // The lock is taken before PIX starts, so L2 hosts never overlap each other or a PIX API analysis.
@@ -334,6 +353,7 @@ internal sealed class Session : IDisposable
 
     public void Dispose()
     {
+        if (ReferenceEquals(this, Shared)) return; // a batch item: the batch owns the session
         if (!CleanTeardown)
         {
             Trace("teardown left to process exit");

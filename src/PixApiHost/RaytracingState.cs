@@ -130,10 +130,13 @@ internal static class RaytracingState
 
         uint count = table.GetRecordCount();
         var o = new JsonObject { ["state"] = "present", ["recordCount"] = count };
+        // U5: a shader table placed by address into a heap comes back as the ID3D12Heap (the
+        // IPixD3D12Resource cast threw InvalidCastException on DLSSRR-ON); ask for any API object.
         o["resource"] = ProgramState.Section(() =>
         {
-            var r = PixApiExtensionsGpuCaptureResources.GetResource(table);
-            return r == null ? null : new JsonObject { ["apiObjectId"] = (ulong)r.GetApiObjectId(), ["name"] = r.GetName().ToString() };
+            Guid iid = typeof(IPixD3D12ApiObject).GUID;
+            table.GetD3D12Resource(&iid, out object obj);
+            return ProgramState.BackingObject(obj);
         });
 
         byte[]? raw = null;

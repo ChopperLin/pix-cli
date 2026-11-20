@@ -75,6 +75,60 @@ internal static class Geometry
             ["renderTarget"] = new JsonObject { ["width"] = m.RenderTargetW, ["height"] = m.RenderTargetH },
         };
 
+        // U7: the draw call's own parameters (PIX API ApiCallData, sent by the CLI). Absent = unknown (indirect draws).
+        var draw = request["draw"] as JsonObject;
+        bool drawKnown = draw?["state"]?.GetValue<string>() == "present";
+        long startIndex = drawKnown ? draw!["startIndexLocation"]?.GetValue<long>() ?? 0 : 0;
+        long baseVertex = drawKnown ? draw!["baseVertexLocation"]?.GetValue<long>() ?? 0 : 0;
+        long startVertex = drawKnown ? draw!["startVertexLocation"]?.GetValue<long>() ?? 0 : 0;
+        long? callIndexCount = drawKnown ? draw!["indexCountPerInstance"]?.GetValue<long>() : null;
+        long minIndex = -1, maxIndex = -1;
+
+        // Indices first: an indexed draw's positions are the vertex range its indices select.
+        if (m.IndexBuffer != 0 && m.IndexStride is 2 or 4)
+        {
+            byte[] ib = ViewBuffer(session, m.IndexBuffer, gid, 0);
+            long inView = ib.Length / m.IndexStride;
+            long want = callIndexCount ?? m.IndexCount;
+            // PIX_OP_VIEW_BUFFER on the index buffer answers the draw's own index range, StartIndexLocation
+            // already applied (DLSSRR-ON 841: 840 bytes = 420 indices from a 4,800-byte view, StartIndexLocation
+            // 1,980; equal to the view's bytes 3,960..4,799 read through the PIX API). Only bytes holding the
+            // whole range from the view's start are offset here.
+            string ibBasis;
+            long first;
+            if (!drawKnown) { first = 0; ibBasis = "draw parameters unknown: PIX's IndexCount indices from the start of PIX's index bytes"; }
+            else if (inView == want) { first = 0; ibBasis = "PIX's index bytes are the draw's own range (IndexCountPerInstance indices; PIX applied StartIndexLocation)"; }
+            else if (inView >= startIndex + want) { first = startIndex; ibBasis = "PIX's index bytes start at the view: the draw's indices from StartIndexLocation"; }
+            else { first = 0; ibBasis = "PIX's index bytes hold neither exactly the draw's range nor the view up to StartIndexLocation + IndexCountPerInstance: read from their start (see warning)"; }
+            long count = Math.Max(0, Math.Min(inView - first, want));
+            var idx = new JsonArray();
+            for (long i = 0; i < count; i++)
+            {
+                long at = first + i;
+                long v = m.IndexStride == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan((int)(at * 2))) : (long)BinaryPrimitives.ReadUInt32LittleEndian(ib.AsSpan((int)(at * 4)));
+                if (v > maxIndex) maxIndex = v;
+                if (minIndex < 0 || v < minIndex) minIndex = v;
+                if (i < maxVertices * 3L) idx.Add(v);
+            }
+            result["indices"] = new JsonObject
+            {
+                ["total"] = count, ["returned"] = idx.Count, ["truncated"] = count > idx.Count,
+                ["startIndexLocation"] = drawKnown ? startIndex : null,
+                ["baseVertexLocation"] = drawKnown ? baseVertex : null,
+                ["indexCountPerInstance"] = callIndexCount,
+                ["pixIndexCount"] = m.IndexCount,
+                ["indicesInBufferView"] = inView,
+                ["minIndex"] = minIndex < 0 ? null : minIndex,
+                ["maxIndex"] = maxIndex < 0 ? null : maxIndex,
+                ["vertexRange"] = minIndex < 0 ? null : new JsonArray(minIndex + baseVertex, maxIndex + baseVertex),
+                ["firstIndexInPixBytes"] = first,
+                ["basis"] = ibBasis + (drawKnown ? "; vertexRange = BaseVertexLocation + [minIndex, maxIndex]" : ""),
+                ["items"] = idx,
+            };
+            if (drawKnown && inView != want && inView < startIndex + want)
+                result["indices"]!["warning"] = $"PIX returned {inView} indices; the draw uses {want} from StartIndexLocation {startIndex}.";
+        }
+
         if (m.PositionSlot >= 0 && m.PositionSlot < (m.VertexBuffers?.Length ?? 0) && m.VertexBuffers![m.PositionSlot] != 0)
         {
             byte[] vb = ViewBuffer(session, m.VertexBuffers[m.PositionSlot], gid, (uint)m.PositionSlot);
@@ -86,21 +140,42 @@ internal static class Geometry
             {
                 long available = (vb.Length - m.PositionOffset) / stride + (((vb.Length - m.PositionOffset) % stride) >= comps * 4 ? 1 : 0);
                 // Indexed draws: PIX's mesh info reports VertexCount 0 (DLSSRR-ON DrawIndexedInstanced GID 1800:
-                // 1,920 indices, 15,336-byte position buffer). The positions are then the vertex buffer view's
-                // vertices in buffer order, which indices[] select; that basis is stated, never an empty list.
+                // 1,920 indices, 15,336-byte position buffer). With the draw's parameters the positions are the
+                // vertices its indices select (BaseVertexLocation + [minIndex, maxIndex]); without them, every
+                // vertex of the view in buffer order. Non-indexed draws start at StartVertexLocation.
                 bool indexed = m.VertexCount == 0 && m.IndexCount > 0;
-                long count = indexed ? available : Math.Min(available, m.VertexCount);
+                long first, count;
+                string basis;
+                if (indexed && drawKnown && minIndex >= 0)
+                {
+                    first = Math.Min(available, minIndex + baseVertex);
+                    count = Math.Max(0, Math.Min(available - first, maxIndex - minIndex + 1));
+                    basis = "indexed draw: the vertices its indices select, BaseVertexLocation + minIndex .. BaseVertexLocation + maxIndex of the position buffer view (firstVertex = item 0)";
+                }
+                else if (indexed)
+                {
+                    first = 0;
+                    count = available;
+                    basis = "indexed draw, draw parameters unknown: every vertex of the position buffer view, in buffer order; indices[] select them (BaseVertexLocation not applied)";
+                }
+                else
+                {
+                    first = Math.Min(available, drawKnown ? startVertex : 0);
+                    count = Math.Min(available - first, m.VertexCount);
+                    basis = drawKnown ? "PIX's VertexCount vertices from the draw's StartVertexLocation in the position buffer view"
+                        : "PIX's VertexCount vertices from the start of the position buffer view (draw parameters unknown)";
+                }
                 for (long v = 0; v < count && v < maxVertices; v++)
                 {
-                    int o = (int)(m.PositionOffset + v * stride);
+                    int o = (int)(m.PositionOffset + (first + v) * stride);
                     positions.Add(new JsonArray(Enumerable.Range(0, comps).Select(c => (JsonNode)JsonValue.Create((double)BinaryPrimitives.ReadSingleLittleEndian(vb.AsSpan(o + 4 * c)))!).ToArray()));
                 }
                 result["positions"] = new JsonObject
                 {
                     ["total"] = count, ["returned"] = positions.Count, ["truncated"] = count > positions.Count,
-                    ["basis"] = indexed
-                        ? "indexed draw (PIX reports VertexCount 0): every vertex of the position buffer view, in buffer order; indices[] select them (BaseVertexLocation of the draw is not applied)"
-                        : "PIX's VertexCount vertices from the start of the position buffer view",
+                    ["firstVertex"] = first,
+                    ["verticesInBufferView"] = available,
+                    ["basis"] = basis,
                     ["items"] = positions,
                 };
             }
@@ -108,20 +183,6 @@ internal static class Geometry
             {
                 result["positions"] = new JsonObject { ["error"] = "decode.unsupported_format", ["format"] = FormatName(m.PositionFormat) };
             }
-        }
-        if (m.IndexBuffer != 0 && m.IndexStride is 2 or 4)
-        {
-            byte[] ib = ViewBuffer(session, m.IndexBuffer, gid, 0);
-            long count = Math.Min(ib.Length / m.IndexStride, m.IndexCount);
-            var idx = new JsonArray();
-            long maxIndex = -1;
-            for (long i = 0; i < count; i++)
-            {
-                long v = m.IndexStride == 2 ? BinaryPrimitives.ReadUInt16LittleEndian(ib.AsSpan((int)(i * 2))) : (long)BinaryPrimitives.ReadUInt32LittleEndian(ib.AsSpan((int)(i * 4)));
-                if (v > maxIndex) maxIndex = v;
-                if (i < maxVertices * 3L) idx.Add(v);
-            }
-            result["indices"] = new JsonObject { ["total"] = count, ["returned"] = idx.Count, ["truncated"] = count > idx.Count, ["maxIndex"] = maxIndex < 0 ? null : maxIndex, ["items"] = idx };
         }
         return result;
     }

@@ -17,7 +17,8 @@ public sealed record BoundedProcessResult(
     string StderrHead,
     IReadOnlyList<string> LeftoverProcesses,
     DateTime StartedUtc = default,
-    DateTime EndedUtc = default)
+    DateTime EndedUtc = default,
+    int? ProcessId = null)
 {
     public int LeftoverProcessCount => LeftoverProcesses.Count;
 }
@@ -84,6 +85,7 @@ public static class BoundedProcess
         using var job = new ProcessJob();
         using var process = new Process { StartInfo = psi };
         process.Start();
+        int processId = process.Id;
         job.Assign(process);
         process.StandardInput.Close();
 
@@ -121,7 +123,8 @@ public static class BoundedProcess
             StderrHead: stderrSink.Head,
             LeftoverProcesses: leftovers,
             StartedUtc: startedUtc,
-            EndedUtc: DateTime.UtcNow);
+            EndedUtc: DateTime.UtcNow,
+            ProcessId: processId);
     }
 
     private sealed class CappedSink : IDisposable

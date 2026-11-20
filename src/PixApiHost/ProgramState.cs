@@ -158,17 +158,59 @@ internal static class ProgramState
             o["desc"] = Section(() => ViewDesc(viewObj));
             if (viewObj is IPixD3D12ResourceView rv)
             {
-                o["resource"] = Section(() =>
-                {
-                    var r = PixApiExtensionsGpuCaptureResources.GetD3D12Resource(rv);
-                    return r == null ? null : new JsonObject { ["apiObjectId"] = (ulong)r.GetApiObjectId(), ["name"] = r.GetName().ToString() };
-                });
+                o["resource"] = Section(() => Backing(rv));
+                if (BufferLocationOffset(viewObj) is ulong off) o["bufferLocationOffset"] = off;
             }
             if (viewObj is IPixResourceView view)
                 o["bindings"] = Section(() => Bindings(view));
             arr.Add(o);
         }
         return arr;
+    }
+
+    /// <summary>
+    /// U5: the object behind a view. A root CBV / SRV / UAV whose GPU virtual address lies in an
+    /// ID3D12Heap (no resource of its own) makes GetD3D12Resource hand back the heap, so the
+    /// IPixD3D12Resource cast threw InvalidCastException (DLSSRR-ON Dispatch 2823 root CBV 1:
+    /// SetComputeRootConstantBufferView BufferLocation = heap obj#520 + 33,065,984). Asking for the
+    /// common IPixD3D12ApiObject interface returns either; a heap is reported as heap-backed with its id.
+    /// </summary>
+    internal static unsafe JsonObject? Backing(IPixD3D12ResourceView rv)
+    {
+        Guid iid = typeof(IPixD3D12ApiObject).GUID;
+        rv.GetD3D12Resource(&iid, out object obj);
+        return BackingObject(obj);
+    }
+
+    internal static JsonObject? BackingObject(object? obj) => obj switch
+    {
+        null => null,
+        IPixD3D12Resource r => new JsonObject { ["apiObjectId"] = (ulong)r.GetApiObjectId(), ["name"] = r.GetName().ToString(), ["kind"] = "resource" },
+        IPixD3D12Heap h => new JsonObject
+        {
+            ["apiObjectId"] = (ulong)h.GetApiObjectId(), ["name"] = h.GetName().ToString(), ["kind"] = "heap",
+            ["heapBacked"] = true,
+            ["note"] = "The GPU virtual address lies in a heap, not in a resource of its own (PIX returned the ID3D12Heap); the offset into the heap is the view's bufferLocationOffset (views) or the DispatchRays start address (shader tables).",
+        },
+        IPixD3D12ApiObject a => new JsonObject { ["apiObjectId"] = (ulong)a.GetApiObjectId(), ["name"] = a.GetName().ToString(), ["kind"] = "api-object" },
+        _ => new JsonObject { ["kind"] = "unknown", ["note"] = "PIX returned an object that is no D3D12 API object." },
+    };
+
+    /// <summary>GetBufferLocationOffset of the view kinds that have it (bytes from the start of the backing buffer or heap).</summary>
+    internal static ulong? BufferLocationOffset(object view)
+    {
+        try
+        {
+            return view switch
+            {
+                IPixConstantBufferView c => c.GetBufferLocationOffset(),
+                IPixBufferResourceView b => b.GetBufferLocationOffset(),
+                IPixVertexBufferView v => v.GetBufferLocationOffset(),
+                IPixIndexBufferView ix => ix.GetBufferLocationOffset(),
+                _ => null,
+            };
+        }
+        catch (COMException) { return null; }
     }
 
     private static JsonNode? ViewDesc(object view) => view switch

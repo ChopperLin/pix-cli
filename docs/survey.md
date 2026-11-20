@@ -1798,22 +1798,139 @@ and G6.2 table buffers that live in heaps (PIX API InvalidCastException and a ga
 
 | # | What the Agent needed | What it did instead | Cost | Severity | Smallest fix |
 |---|---|---|---|---|---|
-| U1 | Map screen / screenshot regions to texture coordinates | Rendered the colour target, saw it upside down, flipped by hand; batch I had silently used unflipped boxes | one wrong conclusion carried for a whole batch | high | `--origin screen` (flip y) on texture-stats / -render / -compare / `--pixel` / pixel-history, plus a check of render-target orientation against the screenshot (both are in pix-cli) |
+| U1 | Map screen / screenshot regions to texture coordinates | Rendered the colour target, saw it upside down, flipped by hand; batch I had silently used unflipped boxes | one wrong conclusion carried for a whole batch | high | done (batch W): `gpu.orientation` measures a target against the screenshot (DLSSRR-ON `_CameraColorAttachment` flip_y 0.77, margin 0.50); `--origin screen` on texture-stats / -render / -compare, `gpu.resource` / `-batch --pixel`, pixel-history (-batch), only when asserted. Was: `--origin screen` (flip y) on texture-stats / -render / -compare / `--pixel` / pixel-history, plus a check of render-target orientation against the screenshot (both are in pix-cli) |
 | U2 | Know that work is missing from replay (NGX evaluate) before trusting replay reads | Found the RR target by bindings of the next draw, then compared before/after bytes | 3 calls, 1 replay | high | `gpu.marker-work` flag for markers with no shader work whose following first use of a resource is a write-state transition (UAV → RT); or a `replay.invisible_work` warning on reads after such a marker |
-| U3 | Many resources / events per replay | One `gpu.resource` per read (~30 s and one StartAnalysis each) | 41 reads would have been 41 replays | high (TDR exposure) | done: `gpu.resource-batch`. Still open for L2 atoms: one PIX open + StartAnalysis per `gpu.pixel-history` / `gpu.bindings` / `gpu.shader-debug` call (25–45 s each); a multi-resource pixel-history and an L2 request batch are next |
+| U3 | Many resources / events per replay | One `gpu.resource` per read (~30 s and one StartAnalysis each) | 41 reads would have been 41 replays | high (TDR exposure) | done (batch W): `gpu.pixel-history-batch` and `gpu.shader-debug-batch` (pix-l2-host `gpu.l2-batch`: one open + StartAnalysis, per-item results and errors); `gpu.bindings` mostly needs no replay; d3d-state not batched. Was: done: `gpu.resource-batch`. Still open for L2 atoms: one PIX open + StartAnalysis per `gpu.pixel-history` / `gpu.bindings` / `gpu.shader-debug` call (25–45 s each); a multi-resource pixel-history and an L2 request batch are next |
 | U4 | Match passes and resources between two captures (ON vs OFF) | Matched by marker names, PSO names and resource names by hand (object ids differ: 63638 vs 66580) | ~20 calls | high | wrapper `gpu.match --b-capture`: events by marker path + PSO name, resources by debug name + desc |
-| U5 | Which buffer a root CBV / shader table really is | Got InvalidCastException + a garbage size (PIX API) or a heap id (L2) | dead end | medium | report `heap_backed` with the heap id instead of an error; resolve to the placed resource when the GPU VA offset is known; fix `gpu.bindings` sizeBytes (2^64 − offset) |
+| U5 | Which buffer a root CBV / shader table really is | Got InvalidCastException + a garbage size (PIX API) or a heap id (L2) | dead end | medium | done (batch W): heap-backed views and shader tables report the heap, the offset (GetBufferLocationOffset / DispatchRays start address / 2^64 - wrapped size) and the covering placed resource from gpu.heaps; wrapped sizes are null with the raw value. Was: report `heap_backed` with the heap id instead of an error; resolve to the placed resource when the GPU VA offset is known; fix `gpu.bindings` sizeBytes (2^64 − offset) |
 | U6 | NaN/Inf in a DXBC shader | Every invocation stopped at a comparison mask | 168 s for 16 invocations, all false | medium | done: marked `all_ones_mask`. Next: skip-and-continue past masks (bounded) |
-| U7 | VS input of an indexed draw | Positions total 0 | 1 replay | medium | done: buffer-order positions + maxIndex. Next: apply BaseVertexLocation / StartIndexLocation from the draw's parameters |
+| U7 | VS input of an indexed draw | Positions total 0 | 1 replay | medium | done (batch W): the draw's parameters from ApiCallData; PIX's index bytes are already the draw's range (StartIndexLocation applied by PIX, checked against a PIX API read); positions = BaseVertexLocation + [minIndex, maxIndex]. Was: done: buffer-order positions + maxIndex. Next: apply BaseVertexLocation / StartIndexLocation from the draw's parameters |
 | U8 | Statistics without sentinel texels; a texel's value from an artifact | 1×1 regions; sentinel 65,024 dominated means | minutes | medium | done: `--exclude-at-least`, `--pixel` |
 | U9 | Compare two buffers (light data ON vs OFF) | Read both with `gpu.resource-batch`, diffed float4s in Python | 2 replays + hand code | medium | wrapper `gpu.buffer-compare` over two buffer artifacts with an element format (e.g. float4, stride) → differing elements, first N |
 | U10 | Resource usages in a Global ID range | Paged all 373 usages of `_CameraColorAttachment` | 2 × 13 s | medium | `--from-global-id / --to-global-id` on `gpu.resource-history` |
 | U11 | Which compute thread wrote a texel (to debug it) | Pixel history names the dispatch but not the thread; ExecuteIndirect over a compacted list hides the mapping | not done | medium | none in PIX; proposal: debug the dispatch's threads whose output address matches (needs a UAV-write trace PIX does not offer) |
-| U12 | All steps of one shader-debug trace | The CLI pages steps, each page re-runs the trace; the full list is only in the host response file | 46 s per page | low | write the full step list as a run artifact and page from it |
+| U12 | All steps of one shader-debug trace | The CLI pages steps, each page re-runs the trace; the full list is only in the host response file | 46 s per page | low | done (batch W): every trace writes `stepsArtifact`; `gpu.shader-debug --steps-artifact` pages it without a replay. Was: write the full step list as a run artifact and page from it |
 | U13 | Bounded acceleration-structure output | `gpu.acceleration-structure` returned all 902 BLAS (889 KB) | — | low | page `bottomLevel` like `instances` |
 | U14 | Subtree of a marker; marker-tree diff of two captures | Paged the whole event list (42 calls, 6 s) and walked it in Python | 6 s | low | `gpu.events --subtree <index>` and a tree diff in U4's wrapper |
-| U15 | Engine gone when the CLI returns | `WinPixEngineHost.exe` was still listed right after 5 of 13 L2 replays; gone within ~5 s | none observed | low | bounded wait for the engine's exit in the L2 host teardown (rule 8) |
+| U15 | Engine gone when the CLI returns | `WinPixEngineHost.exe` was still listed right after 5 of 13 L2 replays; gone within ~5 s | none observed | low | done (batch W): bounded wait (15 s, then end) for the host's own WinPixEngineHost.exe children, in provenance as `engineTeardown` (no lingering engine seen in batch W). Was: bounded wait for the engine's exit in the L2 host teardown (rule 8) |
 | U16 | Sampler LOD range | PIX API and heap view disagree | — | low | report both with sources; prefer the heap view for heap samplers |
 | U17 | Descriptor-heap cross-check on a two-heap binding set | `crossCheck.agreeing 0 of 20`: SRV/UAV indices of the other heap counted as disagreeing | — | low | count bindings outside the requested heap as not applicable |
 | U18 | Warnings that point to CPU Timeline rows | Links stay text (`#93240 (CPU Timeline)`) | — | low | resolve through `gpu.cpu-timeline` events |
 | U19 | Pipeline view of a DispatchRays | `gpu.state` → `state.unavailable` | — | low | recovery action pointing to `gpu.shader-tables` / `gpu.bindings` |
+
+## Batch W (2026-11-20): replay-side gaps of batch U (U3, U1, U5, U7, U15, U12)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 617.42, `game-2610/DLSSRR-ON.wpix` (workspace
+`.local/ws`, warm capture cache, every replay with `--analysis-flags ignore-incompatibilities`) and `fixture-gpu` /
+`fixture-rt` (workspace `.local/ws-agentW`). 7 game replays (2 pixel history, 2 shader debug, 2 mesh, 1 PIX API buffer
+read); everything else static. No `gpu.driver_errors_during_run`, no `replay.gpu_reset`, no new
+`WinPixEngineHost-*.dxdmp`, no PIX process left behind. No counter, occupancy, high-frequency-counter, Dr. PIX,
+recapture or power-state work.
+
+### U3: several L2 requests in one replay
+
+pix-l2-host has a `gpu.l2-batch` request: one open + StartAnalysis, then up to 32 ordinary single requests through
+their usual handlers on the shared session (`Session.Shared`; an item's `Dispose` leaves it open). Each item
+re-establishes its own scope (pixel history re-reads the engine resource table, shader debugging generates a new
+trace), keeps its own result or error (mapped to the same CLI codes, `replay.gpu_reset` included), and a timeout,
+a device removal / hang HRESULT or an unexpected exception stops the batch (the rest are `batch.not_run`). Allowed
+ops: `gpu.pixel-history`, `gpu.shader-debug` (no session state outlives their request; the debugger panes keep
+breakpoints and are excluded). CLI atoms:
+
+- `gpu.pixel-history-batch --targets 'id[@mip,slice,z,sample]:x,y;x,y|...'` (8 targets, 16 texels each, 64 in all):
+  per item the single atom's shape, `origin`, per-item timing.
+- `gpu.shader-debug-batch --global-id --stage --invocations 'a;b;...'` (8): per item the single atom's result with
+  one page of steps, its own `item-<i>/` trace / DXBC / PDB files and steps artifact.
+
+`gpu.bindings` answers without a replay unless PIX marks records as needing one, and `gpu.d3d-state` was not
+batched.
+
+Equality and time (host time from the response; "single" = one pix-cli call):
+
+| Case | Batched | Single calls | Equal |
+|---|---|---|---|
+| Fixture pixel history: 6 (2 texels), 7 (1), buffer 9 | 3.1 s wall, items 54 / 7 / 1 ms; 9 = `resource.not_texture` on its item | 4.6 s + 2.6 s | yes (resource, subresource, engine-id check, records) |
+| Fixture shader debug, draw 6 PS at 128,128 / 5,5 / 100,140 | 3.6 s wall; uncovered pixel 5,5 = `debug.no_invocation` on its item | 3.0 s each | yes (steps, final, trace SHA-256) |
+| DLSSRR-ON pixel history: 63638 at 899,495 / 1062,740 and 63623 at 1200,130 / 1100,200 / 1350,100 / 1062,740 / 1021,736 / 952,776 | 48.1 s host (open 4.1 s, StartAnalysis 10.2 s, items 9.2 s and 16.5 s) | 31.4 s (63638, fresh) and 26.4 s + 27.5 s (63623 in batch U's two calls of 3 texels) = 85.3 s | all 8 histories byte-equal to the single calls; item 0 equal to the fresh single at CLI level. Dispatch 2782 writes (5.504, 2.719, 5.379, 10.41) and (6.004, 2.938, 5.879, 9.64) |
+| DLSSRR-ON shader debug, Dispatch 2823 CS (970,250), (971,250) | 73.9 s host (open 3.5 s, StartAnalysis 10.8 s; item 0 trace 2.6 s + steps 12.6 s, item 1 trace 1.4 s + steps 34.3 s) | 38.5 s (970,250, batch U) and 38.1 s (971,250, fresh: trace 2.5 s, steps 12.4 s) = 76.6 s | both items equal (1,790 steps, final registers, trace SHA-256) |
+
+Finding: in a shared session the second trace stepped 2.8x slower (34.3 s against 12.4 s for the same invocation on
+its own), which ate most of the saved StartAnalysis. There is no engine opcode to end a capture debug session on
+this path (only RESET/GO/STEP...). Batching shader debugging pays off for many short traces or for probing
+coverage; for a few long traces it is break-even on this game. Pixel history batches cleanly (per extra texture: its
+texels only, about 1.6-2.7 s per texel on the game).
+
+### U1: screen vs texture orientation as a measured fact
+
+`gpu.orientation` (wrapper; texture by replay read or a saved `.texture.json` artifact, screenshot from the PIX API
+primary plane without replay) reduces both to luminance, box-averages them onto one grid (64 columns, rows from the
+screenshot's aspect) and scores identity / flip_y / flip_x / rotate_180 by Spearman rank correlation (insensitive to
+tone mapping) and Pearson of log(1 + L). It reports every score, the best orientation, the margin, the `--origin`
+value that applies, and `inconclusive` below 0.5 or a margin under 0.1 (both adjustable). Results:
+
+| Texture | identity | flip_y | flip_x | rotate_180 | Verdict |
+|---|---|---|---|---|---|
+| DLSSRR-ON `_CameraColorAttachment` (63623) after 3035, 1920x1080 vs 3840x2160 screenshot | 0.162 | 0.769 | 0.057 | 0.273 | flip_y, margin 0.50 |
+| DLSSRR-ON `_DLSSRRTarget_3840x2160` (49868) before 3035 | 0.222 | 0.758 | 0.049 | 0.191 | flip_y, margin 0.54 |
+| DLSSRR-ON `_GBuffer0` (63621) after 2823 (albedo, other content) | -0.173 | -0.114 | 0.236 | 0.224 | inconclusive (margin 0.01) |
+| fixture `FixtureOffscreenRT` (6) after GID 6 (copied to the back buffer as is) | 1.0 | -0.530 | -1.0 | 0.530 | identity, margin 0.47 |
+
+From artifacts the call is static (2.1-2.3 s on the game). `--origin texture|screen` (default texture) on
+`gpu.texture-stats`, `-render`, `-compare` (`--region`), `gpu.resource --pixel`, `gpu.resource-batch --pixel`,
+`gpu.pixel-history` and `-batch` converts only when the caller asserts screen: texture row = H - 1 - screen row,
+a region x,y,w,h becomes x,H-y-h,w,h, x unchanged; results carry `origin` and every converted texel its `screen`
+coordinates. Pixel history takes H from the PIX API resource description at the mip. Check on DLSSRR-ON: screen
+1062,339 = texture 1062,740 (2.69, 1.61, 3.24, batch U's VRSDenoiseGuard value), and batch I's screen box
+750,225,450,300 gives statistics identical to texture 750,555,450,300.
+
+### U5: heap-backed root descriptors and shader tables
+
+`IPixD3D12ResourceView::GetD3D12Resource` / `IPixShaderTable::GetD3D12Resource` hand back the ID3D12Heap when the GPU
+address lies in a heap; the extension method's IPixD3D12Resource cast threw InvalidCastException. The API host now
+asks for `IPixD3D12ApiObject` and reports `resource.kind` resource / heap, plus the view's
+`GetBufferLocationOffset` (CBV, buffer SRV/UAV, VB, IB). The CLI resolves heap-backed views to the placed resource
+whose certain byte range covers the offset (`gpu.heaps`, cached static inventory) as `resource.placement`. PIX's
+size of such a binding is (backing size - offset) with a heap size of 0: 2^32 - offset in the CBV desc (labelled
+`wrapped_negative` only when size + offset = 0 mod 2^32, so VB/IB sizes stay), 2^64 - offset in L2's
+`gpu.bindings` (`sizeBytes` null, `sizeBytesRaw`, the offset derived from it). DLSSRR-ON:
+
+- Dispatch 2823 root CBV 1: `gpu.state` heap 520, `bufferLocationOffset` 33,065,984; `gpu.bindings` heap 520,
+  derived offset 33,065,984; both resolve to placed `Buffer-512-1088` (obj 765, 1,280 bytes, offset 0 in it).
+  The SetComputeRootConstantBufferView call (event 17813) names `{Offset 33065984, obj#520}`.
+- DispatchRays 2779: ray generation heap 2239 + 33,549,824 = `Buffer-2048-64` obj 2439, miss + 33,550,080 = obj 2440,
+  hit group heap 22316 + 30,186,496 = `Buffer-2048-116224` obj 22362 (offsets from the call's start addresses).
+- Draw 841's VB / IB views are heap-backed too (IB: heap 85755 + 7,843,712 = placed `face_lod2`, 4,800 bytes).
+
+### U7: draw parameters in `gpu.mesh`
+
+The CLI reads the draw's own call (PIX API ApiCallData of the event) and sends it to the host; the result carries it
+as `draw` (indirect draws: `state unknown`). Measured on DLSSRR-ON DrawIndexedInstanced 841 (IndexCountPerInstance 420,
+StartIndexLocation 1,980, BaseVertexLocation 0): PIX_OP_VIEW_BUFFER on the index buffer returns 840 bytes from a
+4,800-byte view, and those 420 indices equal bytes 3,960..4,799 of the IB read through the PIX API (`gpu.resource`
+of `face_lod2` at 841), not bytes 0..839. So PIX already applies StartIndexLocation; the host offsets PIX's bytes only
+when they hold the whole view. Positions are the vertices the indices select, BaseVertexLocation + [minIndex,
+maxIndex] (841: 432..581 of the 582 in the view, `firstVertex` 432); non-indexed draws start at
+StartVertexLocation (fixture draw 6: 0, unchanged). Batch U's draw 1800 has both locations 0. The indexed draws checked
+(every 25th of the game's 1,094 until four with a non-zero StartIndexLocation turned up) all have BaseVertexLocation 0,
+so the base-vertex arm follows the D3D12 rule (PIX's vertex bytes are the whole view: 16,296 bytes = SizeInBytes) without a game check.
+
+### U15: engine teardown
+
+Every PIX host run (L2 and PIX API) now ends with `EngineTeardown.WaitForEngines`: WinPixEngineHost.exe processes whose
+parent is the host process and that started after it (toolhelp snapshot) are waited for up to 15 s, then ended;
+`provenance.l2Host/apiHost.engineTeardown` records the state (`none_alive`, `exited_within_bound`,
+`killed_after_bound`, with pids and the wait). Observed: the L2 host's engine is its direct child; in all batch W runs
+none was alive when the CLI returned (`none_alive`), also when checked from outside right after return.
+
+### U12: shader-debug steps as an artifact
+
+`gpu.shader-debug` (and each batch item) writes `shader-debug.steps.json` (schema `pix-cli-shader-steps/1`: capture
+key, PIX build, event, Global ID, stage, invocation, start / end, every step) with a `.sha256` sidecar and reports it
+as `stepsArtifact`. `gpu.shader-debug --steps-artifact <path> --cursor --limit` pages it without a host or replay
+(0.1 s), after checking the SHA-256 and that capture, build, Global ID, stage and invocation are the artifact's
+(`artifact.invalid` otherwise).
+
+Tests (all pass): `BatchWUnitTests` (target spec, `--origin` conversion, orientation scoring on a synthetic flipped
+scene, heap placement, engine teardown states) and `BatchWFixtureTests` (pixel-history batch = single calls with a
+per-item error, shader-debug batch = single call + `debug.no_invocation` item + artifact paging and identity check,
+fixture orientation identity and `--origin screen` statistics).

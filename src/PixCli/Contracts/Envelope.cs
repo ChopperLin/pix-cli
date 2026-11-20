@@ -73,6 +73,7 @@ public static class ErrorCodes
     public const string DxDmpFailed = "dxdmp.failed";
     public const string DxDmpUnparseableOutput = "dxdmp.unparseable_output";
     public const string DumpWaveNotFound = "dump.wave_not_found";
+    public const string BatchNotRun = "batch.not_run";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

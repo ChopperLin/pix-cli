@@ -375,8 +375,14 @@ internal sealed class GpuStateOperation : IOperation
         if (sections.Contains("pipeline")) result["pipelineState"] = state["pipelineState"]?.DeepClone();
         if (sections.Contains("root-signature")) result["rootSignature"] = state["rootSignature"]?.DeepClone();
         if (sections.Contains("shaders")) result["shaders"] = state["shaders"]?.DeepClone();
-        if (sections.Contains("views")) result["resourceViews"] = state["resourceViews"]?.DeepClone();
-        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects.";
+        if (sections.Contains("views"))
+        {
+            var views = state["resourceViews"]?.DeepClone();
+            HeapBacking.AnnotateViews(context, run, views as JsonArray);
+            result["resourceViews"] = views;
+        }
+        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects. "
+            + "A view whose resource.kind is heap is heap-backed (its GPU address lies in an ID3D12Heap): bufferLocationOffset is the offset into the heap and resource.placement the placed resource covering it (gpu.heaps).";
         return result;
     }
 }
