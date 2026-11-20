@@ -39,9 +39,12 @@ internal sealed class ChunkedEngineRequest : EngineRequest<GpuBaseDocument>
 /// </summary>
 internal static class GridElements
 {
-    public sealed record Element(uint Level, string Name, JsonNode? Value, string ValueType, PixNavLink Link);
+    /// <param name="SetState">PixDataElement.setState (state grids only): the value was written at this work item.</param>
+    /// <param name="IsHardwareValue">PixDataElement.isHardwareValue (state grids only; the GUI shows it bold).</param>
+    public sealed record Element(uint Level, string Name, JsonNode? Value, string ValueType, PixNavLink Link, bool SetState = false, bool IsHardwareValue = false);
 
-    public static List<Element> Parse(IReadOnlyList<byte[]> chunks, bool unicodeNames, string what, out JsonObject shape)
+    /// <param name="stateFlags">true for PIX's default PixDataElementRequest layout (D3D state, root constants): two uint flags, setState and isHardwareValue, precede the navigation link.</param>
+    public static List<Element> Parse(IReadOnlyList<byte[]> chunks, bool unicodeNames, string what, out JsonObject shape, bool stateFlags = false)
     {
         var all = new List<Element>();
         var chunkSizes = new JsonArray();
@@ -60,8 +63,11 @@ internal static class GridElements
                 bool ok = unicodeNames ? p.ParseUnicodeString(out name) : p.ParseAsciiString(out name);
                 if (!ok) throw Shape(what, c, blob, $"element {i}: no name");
                 var (value, type) = Value(p, what, c, blob, i);
+                uint setState = 0, hardware = 0;
+                if (stateFlags && (!p.ParseStruct<uint>(out setState) || !p.ParseStruct<uint>(out hardware)))
+                    throw Shape(what, c, blob, $"element {i}: no state flags");
                 if (p.BytesRemaining < linkSize || !p.ParseStruct<PixNavLink>(out var link)) throw Shape(what, c, blob, $"element {i}: no navigation link");
-                all.Add(new Element(level, name, value, type, link));
+                all.Add(new Element(level, name, value, type, link, setState != 0, hardware != 0));
             }
             if (p.BytesRemaining != 0) throw Shape(what, c, blob, $"{p.BytesRemaining} bytes left after {n} elements");
         }

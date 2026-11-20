@@ -71,6 +71,11 @@ public static class OperationCatalog
         new GpuShaderTablesOperation(),
         new GpuDxrInvocationsOperation(),
         new GpuWorkGraphOperation(),
+        new GpuBindingsOperation(),
+        new GpuRootConstantsOperation(),
+        new GpuD3DStateOperation(),
+        new GpuResourceStatesOperation(),
+        new GpuShaderSymbolsOperation(),
     };
 
     public static IOperation? Find(string name) =>
