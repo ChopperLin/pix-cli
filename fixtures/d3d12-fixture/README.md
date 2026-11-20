@@ -14,7 +14,8 @@ cmake --build .local/build/d3d12-fixture --config Release
 ## Capture
 
 pixtool parses its own command line: values with `=` or a leading `--` must be quoted as
-`--opt="value"`, so the app also reads `FIXTURE_FRAMES` / `FIXTURE_SECONDS` from the environment.
+`--opt="value"`, so the app also reads `FIXTURE_FRAMES` / `FIXTURE_SECONDS` from the environment
+(and `FIXTURE_DEBUG_LAYER=1` = `--debug-layer`, used for the timing Checklist's failing-rule fixture).
 PowerShell 7 rewrites `--setenv="A=B"` before pixtool sees it, so pass the whole command line as
 one raw string:
 

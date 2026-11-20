@@ -995,7 +995,109 @@ sides (exclusive, inclusive, share of samples with a stack).
 **T2.12 (not done).** The derived series (CpuMemoryUsage per allocator: one value per event, 292 HeapAlloc
 values on the oracle capture; CpuMemoryEventRate, Win32DeviceUtilization / Bandwidth and CpuUsage: 30 values
 over 3 s, about 100 ms buckets) come from native `P3SQuery*` range queries; their bucket rules are not
-established.
+established. (Done in batch Q.)
+
+## Batch Q (2026-11-19): derived metric series, checklist, bookmarks, range extraction (T2.12–T2.15, T1.19)
+
+**Where the rules live.** The managed query layer (`Microsoft.PIX.Storage.Query.QueryValuesInCounter` /
+`QueryCounterRange`) only dispatches by `QueryMetricType` to native `P3SQuery<type>Values` / `P3SQuery<type>Range`
+exports of PixStorage.dll; the bucketing is native. It was read from the shipped PixStorage.dll (2610.28, sha256
+344f88e3…) with Ghidra through REA (decompiler output only, nothing kept in the repo) and confirmed by calling the
+exports on run-local copies (`p3s_oracle.py metric`). pix-cli recomputes every series from its timing SQLite facts
+(`timing.metric-series`, `src/PixCli/Timing/MetricSeries.cs`); pix-cli never calls the exports. Window aggregate
+(`P3SQuery*Range`, = MCP `tc_query_metric_value`) = count / min / max / sum / avg of the points timed inside the window.
+- **100 ms grid** (`CpuMemoryEventRate`, `CpuUsage`; native helper at 0x1800f0ed8): first point = start rounded up to
+  a multiple of 100 ms, last = end rounded down, count = (last − first) / 100 ms + 1; the point at t covers
+  [t, t + 99,999,999] and may reach past the window end.
+- **Event rate**: allocation events (frees not counted) in the bucket × 10 per second.
+- **CPU usage** (dispatched through `P3SIterateMetricValues` type 4; rule established by matching): busy ns / 1e6 per
+  bucket. The time between two consecutive switches of the core is busy when the earlier switch's incoming thread or
+  the later switch's outgoing thread is counted (title: a thread of the pid; all processes: any thread but the idle
+  thread 0); before the core's first switch: its `Cores.StartingThreadId` thread or the first switch's outgoing
+  thread; after its last switch: the incoming thread, to the open end. This differs from `P3SQueryCoreThreadRuns`
+  (T2.9) only where the switch stream lost events (fixture core 16 at 800 ms: 29.43 % vs 27.71 %).
+- **Drive utilisation / bandwidth** (`VisitWin32DeviceDataPoints`): 1 ms slots from floor(start / 1 ms) to
+  ceil(end / 1 ms); every read or write (`FileIORange` op type 4 / 5) marks the slots from floor(begin) to
+  ceil(end): utilisation sets 100, bandwidth adds (int)(size × 1e9 / duration) bytes per second (int32 slots; a
+  zero-length op adds 0). A point at every slot index divisible by 100 averages the slots since the previous point
+  (so the point at t covers t − 99 ms … t, the first one fewer slots: 95 on the oracle capture, 54.7368 % = 52 / 95);
+  bandwidth / 1e6 = MB/s. The first point can be timed before the window start (start 100.889 ms → point at 100 ms);
+  `P3SQueryWin32DeviceUsageRange` leaves it out (319 random windows, 0 differences).
+- **Memory usage**: one point per event of the allocator in the window: live bytes after the event over the whole
+  capture, i.e. the T1.14 pairing (VirtualAlloc commits only; a release of a reservation frees the commits inside it:
+  20,480 → 4,096 on the oracle capture). `MemoryEventRanges.CommitData` is only the raw event blob (37 B per event:
+  time, base, size, flags, tid, isFree) and `StartingCommitSize` the running usage at the row start.
+- **Unfreed allocations** (`CpuMemoryLeakSize`): one point per allocation event in the window with its
+  `outstandingSize`; the aggregate counts only points above 0 (full capture HeapAlloc 59 / 304,534 B = J2). Native
+  quirk, not reproduced: the Values call reports a count of all events of the overlapping storage rows and leaves the
+  surplus entries zeroed (an oracle must use the count written, not the count needed).
+- **D3D API object memory** (`ApiObjectMemoryUsage`, Graphics Memory "D3D API Resources and Heaps"): at every
+  `ApiObjects` create / free in the window, the bytes covered by the union of the live objects'
+  [BaseAddress, BaseAddress + AllocationSize) ranges (every object type with both; an upload buffer placed inside a
+  default buffer's range adds only 4 KiB, an allocator inside nothing); a point equal to the previous point of the window
+  is not emitted (fixture: 14 points for 16 sized objects, last 1,280,000 B). No fixture frees an API object.
+- **Counter rates** (`FUN_1800ed118`): `PixCounterRateSeconds` = value / seconds since the previous sample of the same
+  stored `PixCounterRange` row (5000 samples, rowid / 5000); the previous time restarts at 0 for each row, so a window's
+  first sample inside a row is divided by its own timestamp, and a row's very first sample takes the second sample's
+  rate (0 when the row holds one sample). `PixCounterRateSclks` divides by the GpuFrequency capture fact, absent on PC:
+  PIX returns +inf for every sample (`unavailable`). PIX's Metrics tree builds no rate metric on PC; the exports exist.
+- `TitleMemoryUsage` reads `MemoryUsageSamples` (Xbox title memory samples): no PC fixture has a row (`not-stored`).
+
+Parity (`compare_metric_series.py`): every catalog series (memory × 3 per allocator, device × 2, CPU usage per core for
+the title and all processes, API object memory) plus 8 counter rates, on 9 windows each (reliable, whole capture,
+6 seeded random windows from 0.5 ms with arbitrary ns edges, one aligned second): fixture 73 series / 8,406 points,
+full 101 / 221,879, oracle 100 / 11,875, X3 73 / 7,408 — 347 series, 3,123 window checks, 249,568 points equal in time,
+value and source id, every aggregate = `P3SQuery*Range`, and 472 aggregates also = MCP `tc_query_metric_value`.
+MCP cannot check CPU usage: it resolves `CPU n` by name only and picks another process's series (zeros).
+
+**T2.13 Checklist.** `Query.GetRuleDefinitions` / `AnalyzeRule` (P3SGetRuleDefinitions / P3SRunRule) open the capture
+by path; no PIXApp, document or replay. 2610.28 has two built-in PC rules: 4 "PIX event depth within limits" (PIX Events,
+High) and 5 "D3D12 APIs Unobstructed" (General, High: D3D12 debug layer or WinPixGpuCapturer in the title). pix-cli runs
+them in pix-l2-host (`timing.checklist`, L2: internal and build-pinned; PixStorage.dll and Microsoft.PIX.TimingCaptures.dll
+are now pinned files of the L2 host; like `timing.resolve-symbols` these storage calls start no PIX analysis and take no
+analysis lock). The fixtures: rule 4 Passed, rule 5 NoData on all four; a new capture of the
+fixture with the debug layer (`FIXTURE_DEBUG_LAYER=1`, `.local/fixtures/timing-q/fixture-debug-layer.wpix`, taken with
+`timing.capture`) fails rule 5 with one InformationInstance "Detected d3d12SDKLayers.dll in target process.".
+`compare_checklist.py` calls the native exports directly (ctypes): 5 captures, definitions, results and instances
+equal, copies unchanged. The GUI state follows `NewTimingCaptureChecklistManager` (NoData or failed call → disabled).
+Rule-extension DLLs are not loaded.
+
+**T2.14 Bookmarks.** Table `Bookmarks(Id, LocationEnum, LocationId, StartTimestamp, EndTimestamp,
+StartViewportTimestamp, EndViewportTimestamp, Author, Comment)`; `LocationEnum` = `BookmarkLocationType` (1 cpu_core …
+14 residence_operation, the MCP's names); cpu_thread ids are procThreadIds (MCP doc). PIX stores Author and Comment with
+a trailing NUL. PIX's effective viewport (`ManagedBookmarkInfo`): the stored viewport when it overlaps the range, else
+the range. Fixture preparation (one-off, effectful, `prepare_bookmarks.py`): a byte copy of fixture-timing.wpix,
+`.local/fixtures/timing-q/fixture-bookmarks.wpix` (sha256 901e7a97…), with six bookmarks written by PIX's MCP
+`pix_set_bookmark` (cpu_thread, cpu_core, api_queue, custom_data, metrics_view with swapped ends, memory_usage with
+Unicode and a newline), one author / comment update (id kept) and one range change (id 3 deleted, new id 7); the
+source hash was unchanged. `timing.bookmarks` (read only) equals MCP `pix_get_bookmarks` field for field on it and
+reports `empty` on the unbookmarked fixture (`compare_bookmarks.py`). MCP writes viewport = range, so the
+non-overlapping viewport branch has no fixture.
+
+**T2.15 Extract selected range.** `StorageRef.ExtractCapture(source, target, start, end, progress)` =
+P3SExtractCaptureEx, run in pix-l2-host on a run-local copy into the run directory; pix-cli checks the result and moves
+it to `--out` (`timing.extract-range`, effectful). Timestamps keep the input's timebase; the output's reliable start and
+stop are the range. Kept, per family (`extract_families.py`): context switches, CPU samples, thread callstacks (stack
+ids renumbered, addresses equal) and custom markers (VSync) by timestamp in [b, e]; file operations that begin in
+[b, e], whole; CPU / GPU PIX executions overlapping [b, e], whole (a CpuFrame straddling the end keeps its end, so the
+last event time can exceed the stop); PixCounters in range plus one neighbour sample each side per counter; each
+allocator's memory events from the start of the stored block (`MemoryEventRanges` row, up to 5000 events) holding b up
+to e (the oracle capture's single block: from the capture start; full capture HeapAlloc from 759.97 ms for b = 1 s), plus
+some later frees (observed up to +324 ms; that rule is not established); PIX event ids renumbered.
+`compare_extract.py` runs the extraction on 5 windows per capture and checks the atoms on the output (--range all)
+against the input over the window (context switches and samples of the busiest title thread, counter 1, executions of
+every event, file I/O, memory events) plus the SQLite family check: fixture 110, oracle 80, full 125, X3 110 checks on
+20 windows (0.5 s to 1.5 s, random edges), all equal; the input hash never changed and only --out was written.
+
+**T1.19 Video frames / controller input on PC.** pixtool `take-new-timing-capture` / `launch` / `attach` have no
+video, screenshot, controller or input flag (help text; no such string in pixtool.exe); the PIX API's
+`PIX_TIMING_CAPTURE_OPTIONS` has none either. Video: PIX's GUI (Capture options "Video", window or monitor source,
+off by default) sends `PIX_TIMING_CAPTURE_OPTION_PART_TYPE_VIDEO` (`NewTimingCaptureOptionalArgBuilder`) and
+WinPixTimingCapturer.dll records frames with Windows.Graphics.Capture, so a GUI capture can hold `VideoFrames`; no path
+pix-cli can drive sets it. Controller: `CaptureInputData` is never sent to the engine (telemetry only), the option-part
+enum has no input member, and WinPixTimingCapturer.dll has no input / DLI / GameInput / XInput strings; the
+`InputDevice*` tables are written only by shared PixStorage decoder code (`DecodeInputEventRecord`, Xbox origin). Every
+fixture has empty `VideoFrames`, `InputDevice`, `InputDeviceStateChanged`, `InputMarkerRange`.
 
 ## Batch G (2026-11-19): performance inside a GPU capture
 

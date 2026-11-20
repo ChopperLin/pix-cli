@@ -9,7 +9,7 @@
 //   Present
 //
 // Usage: d3d12-fixture.exe [--frames N] [--seconds S] [--debug-layer]
-//   (or environment FIXTURE_FRAMES / FIXTURE_SECONDS)
+//   (or environment FIXTURE_FRAMES / FIXTURE_SECONDS / FIXTURE_DEBUG_LAYER=1)
 //   No limits: run until the window is closed.
 
 #define WIN32_LEAN_AND_MEAN
@@ -191,6 +191,7 @@ Options ParseOptions(int argc, wchar_t** argv)
     wchar_t buf[64];
     if (GetEnvironmentVariableW(L"FIXTURE_FRAMES", buf, 64) > 0) o.frames = _wtoll(buf);
     if (GetEnvironmentVariableW(L"FIXTURE_SECONDS", buf, 64) > 0) o.seconds = _wtof(buf);
+    if (GetEnvironmentVariableW(L"FIXTURE_DEBUG_LAYER", buf, 64) > 0 && buf[0] == L'1') o.debugLayer = true;
     for (int i = 1; i < argc; ++i)
     {
         std::wstring a = argv[i];
