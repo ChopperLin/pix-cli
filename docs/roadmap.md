@@ -41,9 +41,9 @@ probing runs in parallel worktrees and is merged here.
 | C | G2.4 descriptor heaps, G3.8 heaps/memory, G1.3 full object inventory, G5.5 LOD stats | API + L2 | parallel agent |
 | D | G4.3 shader debugging, G4.4 shader exceptions, G4.5 shader stats | API-x + L2 | parallel agent |
 | E | T1.4 thread lanes, T1.5 sample tree, T1.6 file IO, T1.7 memory, T2.1–T2.3 range/metrics/compare | timing SQLite / timing API / W | parallel agent |
-| F | X1–X4 acquisition (X1, X2, X4 done; X3 with batch E), G6.1–G6.4 ray tracing and work graphs (needs a DXR/work-graph fixture) | pixtool / API / L2 | in progress |
-| G | G5.1 timing, G0.1 counter columns, G5.2 occupancy, G5.3 high-frequency counters, G5.4 vendor deep analysis | API (needs the performance-logging permission) | blocked on the user's machine setting |
-| H | D1 TDR dump, O1 System Monitor, O2 vendor traces, G7.1 edits | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
+| F | X1–X4 acquisition (X1, X2, X4 done; X3 with batch E), G6.1–G6.4 ray tracing and work graphs (DXR fixture being built) | pixtool / API / L2 | X done; G6 parallel agent |
+| G | G5.1 timing, G0.1 counter columns, G5.2 occupancy, G5.3 high-frequency counters, G5.4 vendor deep analysis | API (value collection needs the performance-logging permission: 0x8ABC0076 on CollectTiming and System Monitor sampling) | parallel agent (catalogs now; values when the permission exists) |
+| H | D1 TDR dump, O2 vendor traces, G7.1 edits (O1 System Monitor done: metrics + catalog) | API / L2 | needs a fixture or a user decision (a TDR fixture resets the GPU driver; G7.1 mutates replay state) |
 
 **DAG rules for every batch.** An atom lives in its own files (host handler + CLI operation +
 test); shared registries (`MetaOperations`, `ErrorCodes`, host request switch, matrix summary
