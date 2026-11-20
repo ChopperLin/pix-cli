@@ -83,6 +83,7 @@ internal static class Program
         string tmp = responsePath + ".tmp";
         File.WriteAllText(tmp, response.ToJsonString(new JsonSerializerOptions { WriteIndented = false }));
         File.Move(tmp, responsePath, overwrite: true);
+        EngineReaper.ReapChildren(); // only after the response is on disk; no-op unless a no-analysis session asked for it
         stderr.Flush();
         // PIX leaves background threads (engine pumps, flight recorder): never wait for them.
         Environment.Exit(response["ok"]!.GetValue<bool>() ? 0 : 1);
