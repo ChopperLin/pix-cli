@@ -194,6 +194,14 @@ internal sealed class GpuEventsOperation : IOperation
                     throw new PixCliException(ErrorCodes.ArtifactInvalid, "pixtool reported success but wrote no event list.", null, new JsonObject { ["invocation"] = inv.ToJson() });
                 csvText = File.ReadAllText(csvPath);
                 cacheState = wantsCounters ? "bypassed (counters are measured per replay)" : "miss";
+                var driverEvents = PixCli.Tools.GpuDriverEvents.Query(inv.Process.StartedUtc, inv.Process.EndedUtc);
+                if (PixCli.Tools.GpuDriverEvents.Any(driverEvents))
+                {
+                    var invJson = inv.ToJson();
+                    invJson["gpuDriverEvents"] = driverEvents;
+                    GpuApi.GpuDriverWarning(context, invJson);
+                }
+                if (wantsCounters) EnsureCountersCollected(csvText, counters, inv, driverEvents);
                 if (!wantsCounters)
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
@@ -203,6 +211,31 @@ internal sealed class GpuEventsOperation : IOperation
         }
         context.Provenance["cache"] = cacheState;
         return csvText;
+    }
+
+    /// <summary>
+    /// pixtool exits 0 and silently drops a counter's column when PIX disables its GPU plugin
+    /// (observed: "GPU Plugin initialization failed: 0x81dd0100 ... unsupported by Perfworks" during
+    /// a GPU driver error burst). An exactly named counter missing from the CSV is an error, never null.
+    /// </summary>
+    internal static void EnsureCountersCollected(string csvText, IEnumerable<string> requested, PixCli.Tools.PixtoolRunner.Invocation inv, JsonObject? driverEvents)
+    {
+        string header = csvText.Split('\n', 2)[0];
+        var columns = header.Split(',').Select(c => c.Trim()).ToHashSet(StringComparer.Ordinal);
+        var missing = requested.Where(c => !c.Contains('*') && !columns.Contains(c)).ToList();
+        if (missing.Count == 0) return;
+        string log = File.Exists(inv.LogPath) ? File.ReadAllText(inv.LogPath) : "";
+        var plugin = PixCli.Tools.GpuDriverEvents.PluginFailures(log);
+        throw new PixCliException(ErrorCodes.CounterNotCollected,
+            $"pixtool succeeded but its event list has no column for {string.Join(", ", missing)}" + (plugin.Count > 0 ? $"; PIX disabled its GPU plugin: {plugin[0]}" : "."),
+            PixCliException.RecoveryAction("inspect_run_directory", inv.LogPath),
+            new JsonObject
+            {
+                ["missingCounters"] = new JsonArray(missing.Select(m => (JsonNode)JsonValue.Create(m)!).ToArray()),
+                ["pluginFailure"] = new JsonArray(plugin.Select(l => (JsonNode)JsonValue.Create(l)!).ToArray()),
+                ["gpuDriverEvents"] = driverEvents?.DeepClone(),
+                ["invocation"] = inv.ToJson(),
+            });
     }
 
     private static JsonNode Respond(OperationContext context, Page page, IReadOnlyList<GpuEvent> all, JsonNode? queueNode)

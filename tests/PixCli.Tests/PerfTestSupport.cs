@@ -34,6 +34,20 @@ internal static class PerfTestSupport
         return root["data"]!;
     }
 
+    /// <summary>
+    /// Like <see cref="Data"/>, but a GPU driver error logged during the run (warning
+    /// gpu.driver_errors_during_run) fails with that evidence: one PIX API counter read during an
+    /// nvlddmkm 153 burst returned ok with CS Invocations 0 at the fixture's Dispatch.
+    /// </summary>
+    public static JsonNode DataWithoutGpuDriverErrors(params string[] args)
+    {
+        var (root, exit) = Run(args);
+        Assert.True(exit == Program.ExitOk, root.ToJsonString());
+        var w = root["warnings"]?.AsArray().FirstOrDefault(x => x?["code"]?.GetValue<string>() == "gpu.driver_errors_during_run");
+        Assert.True(w == null, "GPU driver errors during the replay; values not compared: " + w?.ToJsonString());
+        return root["data"]!;
+    }
+
     /// <summary>True when the result is the explicit permission-gated state (and checks that state); false on success.</summary>
     public static bool IsPermissionBlocked(JsonNode root, int exit, string expectedStepPrefix)
     {

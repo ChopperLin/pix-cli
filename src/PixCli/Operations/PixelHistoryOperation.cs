@@ -25,6 +25,7 @@ internal static class GpuL2
         var result = new ApiHostRunner(run.Install, run.RunDirectory, kind: HostKind.L2).Run(label, request, run.Timeout + TimeSpan.FromSeconds(30));
         result.Invocation["captureReleaseWaitMs"] = WaitForRelease(run.CopyPath, TimeSpan.FromSeconds(30));
         context.Provenance["l2Host"] = result.Invocation.DeepClone();
+        GpuApi.GpuDriverWarning(context, result.Invocation);
         return result.Data;
     }
 

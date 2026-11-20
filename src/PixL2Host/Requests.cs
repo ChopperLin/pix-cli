@@ -45,6 +45,8 @@ internal static class Requests
             "gpu.cpu-timeline" => CpuTimeline.Run(capture, request, timeout, ignore, lockMs),
             "gpu.shader-disassembly" => ShaderCode.Run(capture, request, timeout, ignore, lockMs),
             "gpu.buffer-format" => BufferFormat.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.root-signature-hlsl" => RootSignatureHlsl.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.work-graph-inputs" => WorkGraphInputs.Run(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }

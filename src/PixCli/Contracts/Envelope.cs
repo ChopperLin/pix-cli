@@ -22,6 +22,8 @@ public static class ErrorCodes
     public const string CaptureNewerThanHost = "capture.newer_than_host";
     public const string CaptureNeedsMigration = "capture.needs_migration";
     public const string ReplayDeviceRemoved = "replay.device_removed";
+    public const string ReplayGpuReset = "replay.gpu_reset";
+    public const string CounterNotCollected = "counter.not_collected";
     public const string ReplayIncompatibleDevice = "replay.incompatible_device";
     public const string ReplayFailed = "replay.failed";
     public const string ReplayBusy = "replay.busy";

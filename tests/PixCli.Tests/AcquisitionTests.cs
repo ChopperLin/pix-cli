@@ -35,6 +35,10 @@ public class AcquisitionFixtureTests
         if (exe == null || ApiHostRunner.Locate() == null) return;
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
         psi.Environment["FIXTURE_SECONDS"] = "20";
+        // The fixture renders for up to 20 s: hold the machine-wide analysis lock so it never runs
+        // under another run's replay. Unlocked, its GPU work landed in a concurrent counter
+        // collection (NVIDIA "CTAs Completed" read 1 at a Signal; see survey, batch O).
+        using var gate = AnalysisGate.Acquire(TimeSpan.FromMinutes(15));
         using var app = Process.Start(psi)!;
         try
         {
@@ -47,7 +51,7 @@ public class AcquisitionFixtureTests
         }
         finally
         {
-            try { app.Kill(); } catch (InvalidOperationException) { }
+            try { app.Kill(); app.WaitForExit(10_000); } catch (InvalidOperationException) { }
         }
     }
 

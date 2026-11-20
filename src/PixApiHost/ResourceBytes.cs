@@ -52,6 +52,71 @@ internal static class ResourceBytes
             ["beforeEvent"] = before,
         };
 
+        // Whole-texture read (G7.3 DDS export): every listed subresource in this one session, one file each.
+        if (request["subresources"] is JsonArray subList && dimension != D3D12_RESOURCE_DIMENSION.D3D12_RESOURCE_DIMENSION_BUFFER)
+        {
+            var items = new JsonArray();
+            foreach (var sn in subList)
+            {
+                uint sub = sn!.GetValue<uint>();
+                var p = new PIX_GET_TEXTURE_BYTES_PARAMETERS { BeforeEvent = before, SubresourceIndex = sub, SampleIndex = 0 };
+                Guid iid = typeof(IPixTextureSubresource).GUID;
+                try
+                {
+                    session.Analysis.GetTextureBytesFromResource(res, &e, &p, &iid, out object o);
+                    var tex = (IPixTextureSubresource)o;
+                    var info = tex.GetInfo();
+                    var fp = tex.GetSubresource();
+                    var data = new byte[tex.GetSizeBytes()];
+                    tex.GetData(data);
+                    string path = $"{outPath}.sub{sub}.bin";
+                    File.WriteAllBytes(path, data);
+                    items.Add(new JsonObject
+                    {
+                        ["subresource"] = sub,
+                        ["textureFormat"] = info.TextureFormat.ToString(),
+                        ["footprint"] = new JsonObject
+                        {
+                            ["format"] = fp.PlacedSubresourceFootprint.Footprint.Format.ToString(),
+                            ["width"] = fp.PlacedSubresourceFootprint.Footprint.Width,
+                            ["height"] = fp.PlacedSubresourceFootprint.Footprint.Height,
+                            ["depth"] = fp.PlacedSubresourceFootprint.Footprint.Depth,
+                            ["rowPitch"] = fp.PlacedSubresourceFootprint.Footprint.RowPitch,
+                            ["rowSizeInBytes"] = fp.RowSizeInBytes,
+                            ["numRows"] = fp.NumRows,
+                        },
+                        ["artifact"] = new JsonObject { ["path"] = path, ["bytes"] = data.LongLength, ["sha256"] = Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant() },
+                    });
+                }
+                catch (COMException ex)
+                {
+                    string code = (uint)ex.HResult == 0x80004001 ? "resource.format_unsupported" : "api.call_failed";
+                    throw new HostException(code, $"Reading subresource {sub} failed (0x{ex.HResult:X8}): {ex.Message}",
+                        new JsonObject { ["hresult"] = $"0x{ex.HResult:X8}", ["subresource"] = sub, ["analysis"] = session.Report.DeepClone() });
+                }
+            }
+            result["kind"] = "texture";
+            if (descPtr.Type == PIX_RESOURCE_DESC_TYPE.PIX_RESOURCE_DESC_TYPE_DESC2 && descPtr.Anonymous.Desc2 != null)
+            {
+                var d2 = descPtr.Anonymous.Desc2;
+                result["desc"] = new JsonObject
+                {
+                    ["dimension"] = d2->Dimension.ToString(),
+                    ["width"] = d2->Width,
+                    ["height"] = d2->Height,
+                    ["depthOrArraySize"] = d2->DepthOrArraySize,
+                    ["mipLevels"] = d2->MipLevels,
+                    ["format"] = d2->Format.ToString(),
+                    ["formatValue"] = (int)d2->Format,
+                };
+            }
+            result["subresources"] = items;
+            var rep = (JsonObject)session.Report.DeepClone();
+            rep["notifications"] = session.Sink.ToJson();
+            result["analysis"] = rep;
+            return result;
+        }
+
         byte[] bytes;
         try
         {

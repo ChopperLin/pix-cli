@@ -15,7 +15,9 @@ public sealed record BoundedProcessResult(
     bool StderrTruncated,
     string StdoutHead,
     string StderrHead,
-    IReadOnlyList<string> LeftoverProcesses)
+    IReadOnlyList<string> LeftoverProcesses,
+    DateTime StartedUtc = default,
+    DateTime EndedUtc = default)
 {
     public int LeftoverProcessCount => LeftoverProcesses.Count;
 }
@@ -78,6 +80,7 @@ public static class BoundedProcess
         configureArguments(psi);
 
         var sw = Stopwatch.StartNew();
+        var startedUtc = DateTime.UtcNow;
         using var job = new ProcessJob();
         using var process = new Process { StartInfo = psi };
         process.Start();
@@ -116,7 +119,9 @@ public static class BoundedProcess
             StderrTruncated: stderrSink.Truncated,
             StdoutHead: stdoutSink.Head,
             StderrHead: stderrSink.Head,
-            LeftoverProcesses: leftovers);
+            LeftoverProcesses: leftovers,
+            StartedUtc: startedUtc,
+            EndedUtc: DateTime.UtcNow);
     }
 
     private sealed class CappedSink : IDisposable

@@ -16,8 +16,8 @@ public class CounterValuesFixtureTests
         string? capture = PerfTestSupport.Fixture();
         if (capture == null) return;
         string ws = PerfTestSupport.Workspace();
-        var api = PerfTestSupport.Data("gpu.counter-values", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
-        var pixtool = PerfTestSupport.Data("gpu.events", "--source", "pixtool", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
+        var api = PerfTestSupport.DataWithoutGpuDriverErrors("gpu.counter-values", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
+        var pixtool = PerfTestSupport.DataWithoutGpuDriverErrors("gpu.events", "--source", "pixtool", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
 
         var apiRows = api["events"]!.AsArray().ToDictionary(e => e!["index"]!.GetValue<int>(), e => e!["counters"]!);
         var ptRows = pixtool["events"]!.AsArray();
@@ -25,10 +25,21 @@ public class CounterValuesFixtureTests
         foreach (var row in ptRows)
         {
             int index = row!["index"]!.GetValue<int>();
+            string evName = row["name"]!.GetValue<string>();
             foreach (var name in Names.Split(','))
             {
                 ulong? expected = row["counters"]![name]?.GetValue<ulong>();
                 ulong? actual = apiRows.TryGetValue(index, out var v) ? v[name]?.GetValue<ulong>() : null;
+                // "CTAs Completed" is an NVIDIA hardware counter. Over 38 earlier pixtool runs of this
+                // fixture it read 0 at event 0 (a Signal, no work of its own) 37 times and 1 once
+                // (agent N, 2026-11-20 06:33); at the Dispatch/Draw rows it never varied in 38 pixtool
+                // and 46 API runs. It is compared exactly at draws/dispatches and as presence elsewhere;
+                // the five D3D pipeline-statistics counters are compared exactly everywhere.
+                if (name == "CTAs Completed" && !evName.StartsWith("Draw", StringComparison.Ordinal) && !evName.StartsWith("Dispatch", StringComparison.Ordinal))
+                {
+                    Assert.True((expected == null) == (actual == null), $"event {index} {name}: pixtool {expected}, api {actual} (presence)");
+                    continue;
+                }
                 Assert.True(expected == actual, $"event {index} {name}: pixtool {expected}, api {actual}");
             }
         }

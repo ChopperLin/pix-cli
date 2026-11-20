@@ -1227,3 +1227,99 @@ PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080; fixture `fixture-gpu.wpix` 
   point's `PixGpuBufferDesc` carries the view offset, stride and element count the viewer shows.
   Shaders without reflection get PIX's fallback comment and `float data;`; the game's DXIL
   ShadowPass CBVs come back as unnamed cbuffers holding only padding.
+
+## Batch O (2026-11-20): device settings, screenshot planes, root-signature HLSL, power states, work-graph inputs, exports, Shader Analysis
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 32.0.16.1742, fixtures `fixture-gpu`,
+`fixture-rt(-wg)`, `modern/fixture-modern`. The game capture was not used (no row needed it, and the
+replays were paused for part of the batch).
+
+- **X5 `acquire.d3d-settings`** (official): `IPixConnectionDocument::GetD3DSettings` →
+  `IPixD3DSettings::GetDebugLayerSetting / GetDeviceSetting / GetDredSetting` for every documented id
+  (10 / 9 / 5). Each answer carries PIX's value type and API constraint; PIX types DRED
+  `PAGE_FAULTS` as APP_OPTION. No setter is called. Message break / mute have no SDK getter. The
+  GUI reads them with `PIX_OP_GET_D3D_MESSAGE_BREAK_SETTINGS / _MUTE_SETTINGS` through the PIX API
+  connection document cast to `IPixEngineRequest` (`ConnectionDocument.CreateEngineFromConnectionDocument`);
+  a probe doing the same from a host answered `SetResponseCallback` with E_NOINTERFACE (with and
+  without `Connect`, with the callback implementing IPixEngineResponse, -Response2, -Notification
+  and -WindowService). Reported as `not_implemented`; the probe was not kept as product code.
+- **G0.9 `gpu.screenshot-planes`** (official): `GetCapturedScreenshot` → 256×256 B8G8R8A8_UNORM,
+  pitch 1,024. 2610.28's `GoldImageRequest` fills only `GoldImageType.Primary` from the same call
+  and sets `PresentGpuId = GpuId.Invalid`, so the GUI never shows secondary / HDR / SDR planes and
+  "Go to Present Event" is always disabled. The atom reports them as `unavailable` with that basis.
+- **G1.9 `gpu.root-signature-hlsl`** (L2): `PIX_OP_GET_ROOTSIGNATURE_HLSL`, blob u64 API object id +
+  `PixRootSigHlslFormat` (DEFINE / STATEOBJECT), answer one UTF-16 string, no replay needed.
+  Root signatures resolve from the PIX API program state (PSOs) or the global root signature of
+  `gpu.raytracing-state` / `gpu.work-graph-state` (`program-state` throws an invalid cast at a
+  DispatchRays).
+- **G5.6 `gpu.power-states`** (official): both `IPixGpuCaptureAnalysis::GetPowerStates` and the
+  connection's per-adapter `GetPowerStates` return id 0 "Stable Power State" ("Uses D3D12's
+  SetStablePowerState() API during playback") and id 1 "Default State" for the RTX 5080, the AMD
+  iGPU and WARP. `PIX_POWER_STATE_ID_DEFAULT = 0`, so **every PIX analysis pix-cli starts runs
+  under SetStablePowerState** unless a caller sets id 1. `SetPowerState(1)` returned S_OK.
+- **G6.5 `gpu.work-graph-inputs`** (L2): bind points from `PIX_OP_GET_ACTIVE_RESOURCES_LIST`
+  (default stage); for `PIX_BINDING_DISPATCHGRAPH_NODE_CPU_INPUT` / `_MLIR_PROGRAM_CPU_BINDING`
+  the buffer viewer's opcodes with blob u32 Global ID + `PixGpuResourceSlot`; the answer is the raw
+  bytes (no page-table header). Fixture: 4 bytes = 100.
+- **G7.3**: `gpu.export-dds` is ours over G3.3 (all subresources in one API session, DX10 DDS).
+  PIX's exports, probed in the L2 host: `PIX_OP_EXPORT_BVH` (blob u32 Global ID; the GUI's
+  `BvhExportRequest`) → E_NOINTERFACE at the DispatchRays and at the TLAS build, also after a
+  `WinPixAccelerationStructureRequest` view of the bound TLAS. `PIX_OP_SAVE_ALL_SHADERS` → without
+  analysis E_PIX_ANALYSIS_NOT_RUNNING; with analysis PIX cancels it within 150 ms, raw or through
+  its own `SaveAllShadersRequest`; nothing in the 2610.28 UI constructs that request. "Generate Full
+  PDB": `DebuggerCommands.GenerateFullPdbWithoutEnc` never sends `PIX_OP_GENERATE_FULL_PDB`; the GUI
+  prepends a comment to the shader's compiler options and applies a Mod (`ApplyModRequest`), i.e. a
+  shader edit (G7.1, out of scope); the fixtures' shaders already carry full PDBs.
+- **S1 `gpu.shader-analysis`** (official): `OpenShaderProfilingDocument` → `GetAdapters` lists 157
+  offline-compiler adapters (AMD 154 in 22 families via `Adrenalin 26.10.1 - 32.0.21045.16010`,
+  Intel BMG / LNL / PTL); NVIDIA offers none. `PixShaderProfilingPipelineDesc.Create(type, PSO)`
+  plus `CompilePipelineState` with zero source shaders compiles the PSO's DXIL with the backend only
+  (all 157 succeeded for the modern fixture's `ModernBindlessPso`). Static result: blocks with
+  predecessors / successors / live-in / live-out, ISA text with offset, size and register counts,
+  registers and allocation per register type (VGPR / SGPR on RDNA), the adapter's instruction
+  category and type catalogs. `IPixShaderProfilingStaticInstruction` has no category or type id.
+  The DXBC main fixture was not compiled (its shaders are SM 5.1).
+
+### Flaky `CounterValuesFixtureTests.ApiValuesEqualPixtoolAndOracle`: GPU driver resets
+
+Evidence (this machine, 2026-11-20 UTC):
+
+- 18 loop runs (06:19–06:22) with a 50 ms process monitor: 3 failed. Two failure modes, both
+  inside a burst of 7 `nvlddmkm` event 153 ("Error occurred on GPUID: 100"):
+  (a) pixtool `save-event-list --counters`: "Replay: device has been removed (0x-7785fffa)" =
+  DXGI_ERROR_DEVICE_HUNG 0x887A0006 during "Collecting 3 samples" (the NVIDIA-plugin counter), then
+  `E_PIX_API_PLAYBACK_FAILED`; (b) pixtool: "GPU Plugin initialization failed: 0x81dd0100 ...
+  unsupported by Perfworks", plugin disabled, exit 0, the `CTAs Completed` column silently
+  missing, so the test saw `pixtool <null>, api 0`. Every burst in the window fell inside a run of
+  this test; two runs that overlapped a burst still passed after 16–24 s instead of 4 s.
+- In the failing windows no other PIX process existed (no pixtool, host, WinPixEngineHost or
+  fixture app of any agent): the analysis lock held. The only overlap seen anywhere was a previous
+  host's replay engine still exiting (< 250 ms) when the next engine started; run 6 hung with a
+  0.9 s gap, so that is not the cause. L2 hosts' engines exited with their host within the 50 ms
+  poll.
+- Values: across 47 earlier API and 40 pixtool runs of this fixture, the five D3D pipeline
+  statistics never varied except one API run at 03:25:02 that overlapped a burst and returned ok
+  with CS Invocations 0 at the 64-thread Dispatch and nulls at a ResourceBarrier. `CTAs Completed`
+  (NVIDIA hardware counter) never varied at draws / dispatches; at event 0 (a Signal, no work of
+  its own) pixtool read 1 once (agent N, 06:33:08) and 0 37 times. The fixture-launching test
+  `ProcessListShowsTheRunningFixture` ran `d3d12-fixture.exe` (rendering for 20 s) without the
+  analysis lock, i.e. GPU work of ours could overlap another agent's counter replay.
+- Later targeted runs (07:08–07:10, 20 s apart): pass / fail / pass; the failure overlapped 7
+  nvlddmkm 153 events and one Application-log `LiveKernelEvent 141` (GPU timeout) and now surfaces
+  as `replay.gpu_reset`. A plain analysis with no counters (`gpu.power-states`, 07:03:37) also
+  overlapped a burst and a LiveKernelEvent 141 at 07:03:40. WER holds 37 `WinPixEngineHost.exe` APPCRASH reports (0xc0000005) from 00:19 to 06:59; the three checked
+  against the process monitor (06:34, 06:41, 06:55) each coincided with a pixtool GpuPlayback engine exiting.
+- nvlddmkm 153: 15 events in the 30 days before, 224+ on 2026-11-19/20, all during pix-cli test
+  batches. Bursts also occur during replays that complete correctly.
+
+Root cause: a GPU driver fault (engine reset / LiveKernelEvent 141) on this RTX 5080 / 617.42
+machine while PIX replays, with PIX's NVIDIA Perfworks counter collection the most frequent
+victim; the lock was not violated. Analyses always run under SetStablePowerState (G5.6). pix-cli's
+share: an unlocked fixture app in one test (now holds the lock) and silent loss of data.
+Changes: pixtool and host failures that overlap driver error events become `replay.gpu_reset`
+(details: PIX's removal reason decoded from the signed hex, the driver events in the run window);
+any host run that overlaps driver events carries warning `gpu.driver_errors_during_run`; a counter
+requested by exact name and missing from pixtool's CSV is `counter.not_collected` with PIX's
+plugin-failure line. The test fails with those precise states (no retry) and compares
+`CTAs Completed` exactly only at draws / dispatches (presence elsewhere).
+
