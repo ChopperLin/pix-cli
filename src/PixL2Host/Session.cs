@@ -194,6 +194,16 @@ internal sealed class Session : IDisposable
         return req;
     }
 
+    /// <summary>Like <see cref="Send"/>, but a failed HRESULT is returned to the caller (its response blob may carry PIX's error text).</summary>
+    public RawEngineRequest TrySend(PixOpcode op, byte[] blob)
+    {
+        var req = new RawEngineRequest(doc!, op, blob);
+        Trace("request " + op);
+        Ui(() => doc!.RequestProcessor.Enqueue(req), op.ToString());
+        if (!Wait(req.Task, op.ToString())) throw new HostException("l2.timeout", $"{op} did not complete within {timeout.TotalSeconds:0}s.");
+        return req;
+    }
+
     /// <summary>Bounded wait; PIX cancelling the request (observed for the GPU-validation warning group) is its own state.</summary>
     private bool Wait(Task task, string what)
     {

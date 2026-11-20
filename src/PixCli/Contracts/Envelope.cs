@@ -49,6 +49,8 @@ public static class ErrorCodes
     public const string ArtifactInvalid = "artifact.invalid";
     public const string TimingQueryFailed = "timing.query_failed";
     public const string OutputTooLarge = "output.too_large";
+    public const string DebugNoInvocation = "debug.no_invocation";
+    public const string DebugTraceFailed = "debug.trace_failed";
     public const string Internal = "internal.error";
 }
 

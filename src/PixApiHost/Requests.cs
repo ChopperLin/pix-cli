@@ -46,6 +46,7 @@ internal static class Requests
             "gpu.shader-code" => ShaderCode.Get(doc, request),
             "gpu.resource-history" => ResourceHistory.Get(doc, Queues(doc), request),
             "gpu.counter-catalog" => Counters.Catalog(doc, request),
+            "gpu.shader-stats" => ShaderStats.Get(doc, request),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
         timings["requestMs"] = sw.ElapsedMilliseconds;

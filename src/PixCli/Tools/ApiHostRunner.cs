@@ -143,6 +143,9 @@ public sealed class ApiHostRunner
             "l2.request_failed" => new PixCliException(ErrorCodes.L2RequestFailed, message, null, details),
             "l2.request_cancelled" => new PixCliException(ErrorCodes.L2RequestCancelled, message, null, details),
             "feature.unsupported_by_adapter" => new PixCliException(ErrorCodes.FeatureUnsupportedByAdapter, message, null, details),
+            "debug.no_invocation" => new PixCliException(ErrorCodes.DebugNoInvocation, message,
+                PixCliException.RecoveryAction("pick_invocation", "Pick a covered pixel (gpu.pixel-history), a vertex below the draw's vertex count or a thread inside the dispatch."), details),
+            "debug.trace_failed" => new PixCliException(ErrorCodes.DebugTraceFailed, message, null, details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
     }
