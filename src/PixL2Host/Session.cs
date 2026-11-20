@@ -58,11 +58,18 @@ internal sealed class Session : IDisposable
         }
     }
 
+    private static readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
+
+    /// <summary>Step trace on stderr (the CLI keeps it in the run directory): the last line names a hung step.</summary>
+    internal static void Trace(string message) => Console.Error.WriteLine($"[{Clock.ElapsedMilliseconds,8} ms] {message}");
+
     private void Timed(string key, Action step)
     {
+        Trace("begin " + key);
         var sw = System.Diagnostics.Stopwatch.StartNew();
         step();
         Steps[key] = sw.ElapsedMilliseconds;
+        Trace($"end {key} ({sw.ElapsedMilliseconds} ms)");
     }
 
     private T Ui<T>(Func<T> f, string what)
@@ -178,11 +185,37 @@ internal sealed class Session : IDisposable
     public RawEngineRequest Send(PixOpcode op, byte[] blob)
     {
         var req = new RawEngineRequest(doc!, op, blob);
+        Trace("request " + op);
         Ui(() => doc!.RequestProcessor.Enqueue(req), op.ToString());
-        if (!req.Task.Wait(timeout)) throw new HostException("l2.timeout", $"{op} did not complete within {timeout.TotalSeconds:0}s.");
+        if (!Wait(req.Task, op.ToString())) throw new HostException("l2.timeout", $"{op} did not complete within {timeout.TotalSeconds:0}s.");
         if (req.Result.Failed)
             throw new HostException("l2.request_failed", $"{op} failed: {req.Result.ErrorCodeName} ({req.Result})",
                 new JsonObject { ["opcode"] = op.ToString(), ["hresult"] = $"0x{req.Result.ErrorCode:X8}" });
+        return req;
+    }
+
+    /// <summary>Bounded wait; PIX cancelling the request (observed for the GPU-validation warning group) is its own state.</summary>
+    private bool Wait(Task task, string what)
+    {
+        try { return task.Wait(timeout); }
+        catch (AggregateException ex) when (ex.InnerException is TaskCanceledException)
+        {
+            throw new HostException("l2.request_cancelled", $"PIX cancelled {what} (it may need an analysis mode this host does not start).");
+        }
+    }
+
+    /// <summary>Runs one of PIX's own (public) request objects on the document's processor and waits for it.</summary>
+    public T Run<T>(T req, string what) where T : EngineRequestBase
+    {
+        Trace("request " + what);
+        Ui(() => doc!.RequestProcessor.Enqueue(req), what);
+        if (!Wait(req.Task, what)) throw new HostException("l2.timeout", $"{what} did not complete within {timeout.TotalSeconds:0}s.");
+        if (req.Result.ErrorCode == unchecked((int)0x80004001))
+            throw new HostException("feature.unsupported_by_adapter", $"{what}: PIX or its GPU plugin does not implement this on the analysis adapter (E_NOTIMPL).",
+                new JsonObject { ["request"] = what, ["hresult"] = "0x80004001" });
+        if (req.Result.Failed)
+            throw new HostException("l2.request_failed", $"{what} failed: {req.Result.ErrorCodeName} ({req.Result})",
+                new JsonObject { ["request"] = what, ["hresult"] = $"0x{req.Result.ErrorCode:X8}" });
         return req;
     }
 
@@ -197,33 +230,59 @@ internal sealed class Session : IDisposable
         return arr;
     }
 
+    /// <summary>
+    /// Optional bounded teardown: close, release the analysis lock, shut PIX down. Every step has its own
+    /// short bound, so a PIX hang here can never hold back the response (the process exits right
+    /// after writing it and the CLI's job object reaps anything left).
+    /// </summary>
+    /// <summary>
+    /// Off by default: the host writes its response and exits, and process exit releases the
+    /// analysis lock (abandoned-mutex waits count as acquired) and ends PIX. Observed on DLSSRR-OFF:
+    /// after the SDK-layer warnings request, PIX's own document close and shutdown never finished,
+    /// which cost 120 s of bounded waiting per call. request.cleanTeardown = true restores it.
+    /// </summary>
+    public static bool CleanTeardown { get; set; }
+
     public void Dispose()
     {
+        if (!CleanTeardown)
+        {
+            Trace("teardown left to process exit");
+            return;
+        }
+        var bound = TimeSpan.FromSeconds(Math.Min(60, timeout.TotalSeconds));
         try
         {
             if (doc != null && app != null)
             {
-                var close = Ui(() => doc.CloseAsync(), "close");
-                close.Wait(timeout);
+                Trace("begin close");
+                var op = app.Dispatcher.InvokeAsync(() => doc.CloseAsync());
+                if (op.Wait(bound) == System.Windows.Threading.DispatcherOperationStatus.Completed)
+                    Trace(op.Result.Wait(bound) ? "end close" : "close did not finish (abandoned)");
+                else Trace("close dispatch did not run (abandoned)");
             }
         }
-        catch (Exception) { }
+        catch (Exception ex) { Trace("close failed: " + ex.GetBaseException().Message); }
         doc = null;
         if (analysisGate != null)
         {
             try { analysisGate.ReleaseMutex(); } catch (ApplicationException) { }
             analysisGate.Dispose();
             analysisGate = null;
+            Trace("analysis lock released");
         }
         try
         {
             if (app != null)
             {
-                app.Dispatcher.Invoke(() => app.Shutdown());
-                thread?.Join(timeout);
+                Trace("begin shutdown");
+                var op = app.Dispatcher.InvokeAsync(() => app.Shutdown());
+                bool ran = op.Wait(bound) == System.Windows.Threading.DispatcherOperationStatus.Completed;
+                bool joined = ran && (thread?.Join(bound) ?? true);
+                Trace(joined ? "end shutdown" : "shutdown did not finish (abandoned; process exit reaps it)");
             }
         }
-        catch (Exception) { }
+        catch (Exception ex) { Trace("shutdown failed: " + ex.GetBaseException().Message); }
         app = null;
     }
 }

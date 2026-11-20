@@ -414,3 +414,21 @@ through PIX's own document path, start analysis and issue a GUI-only engine requ
 - Every pixtool chain that opens a capture now takes the same machine-wide analysis lock as the
   two hosts: with only the hosts gated, a pixtool replay in a parallel test still overlapped a
   PIX API analysis and the counter catalog came back as 3,235.
+- **Batch A (L2), 2610.28.** All through PIX's own request objects or opcodes on the same host:
+  - `PIX_OP_GET_SHADER_REFS` (no blob) → int count, per shader ulong id + `PixPipelineStage` +
+    int n + `Microsoft.PIX.GpuId[n]` (`GpuId` is a 4-byte enum in Microsoft.PIX.Core, not in the
+    typedefs assembly). Engine shader ids equal the PIX API's `IPixShader` ids.
+  - `PIX_OP_GET_PSO_USAGE_HISTORY` is what 2610.28's "Pipeline State History" panel shows: PSO
+    usage, not per-value state history. Ids that are not PSOs (root signature 11, 999) return empty.
+  - `TitleWarningsGetRequest` is public; groups static/dynamic/sdk-layers/gpu-validation/
+    warnings-analysis/driver-reported. GPU validation is cancelled by PIX (the GUI restarts the
+    analysis for it), driver-reported is E_NOTIMPL on the NVIDIA plugin. SDK layers on DLSSRR-OFF
+    took ~30 s and returned 4 debug-layer messages with per-instance text.
+  - **After the SDK-layer request on the game capture, PIX's document close and app shutdown never
+    finished.** The host now writes its response and exits; process exit releases the analysis
+    lock (abandoned waits count as acquired) and the job object reaps PIX. Per-call cost dropped
+    from 167 s (bounded teardown) to the request itself; fixture calls take 2.4–3.7 s.
+  - Mesh: `VSInputMeshInfoRequest`'s blob (Global ID only) answers E_UNEXPECTED; `MeshRequest`'s
+    form (Global ID + position semantic + index) works. `PIX_OP_VIEW_BUFFER` without page-table
+    info returns the buffer bytes as the whole blob. `ShaderOutputRequest` works for VS; PS
+    answers E_UNEXPECTED.

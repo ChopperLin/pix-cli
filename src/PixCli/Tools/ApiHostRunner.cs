@@ -141,6 +141,8 @@ public sealed class ApiHostRunner
                 PixCliException.RecoveryAction("close_pix_gui", "Close any running PIX GUI and retry."), details),
             "l2.unexpected_shape" => new PixCliException(ErrorCodes.L2UnexpectedShape, message, null, details),
             "l2.request_failed" => new PixCliException(ErrorCodes.L2RequestFailed, message, null, details),
+            "l2.request_cancelled" => new PixCliException(ErrorCodes.L2RequestCancelled, message, null, details),
+            "feature.unsupported_by_adapter" => new PixCliException(ErrorCodes.FeatureUnsupportedByAdapter, message, null, details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
     }

@@ -36,6 +36,8 @@ public static class ErrorCodes
     public const string L2StartupFailed = "l2.startup_failed";
     public const string L2UnexpectedShape = "l2.unexpected_shape";
     public const string L2RequestFailed = "l2.request_failed";
+    public const string L2RequestCancelled = "l2.request_cancelled";
+    public const string FeatureUnsupportedByAdapter = "feature.unsupported_by_adapter";
     public const string ResourceNotTexture = "resource.not_texture";
     public const string EventNotFound = "event.not_found";
     public const string EventNameMismatch = "event.name_mismatch";

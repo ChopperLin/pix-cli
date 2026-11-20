@@ -33,6 +33,11 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.resource` | PIX API | contents of a texture subresource or buffer after/before one work item: raw bytes + footprint, `--pixel` values (incl. BC1–BC7), PNG (RGBA8/BGRA8, BC1–BC5/BC7) |
 | `gpu.resource-history` | PIX API | work items that use one resource: barriers/copies naming it (with states), draws/dispatches binding it (view, stage, register), reconciled against PIX's binding list; no replay |
 | `gpu.pixel-history` | PIX L2 (internal request, build-pinned) | pixel history of texels: each recreation/clear/draw/copy/resolve with Global ID and event, decoded before/after value, stage, kill reason |
+| `gpu.shader-references` | PIX L2 | every shader with stage and the work items (Global IDs, events) that use it |
+| `gpu.pso-usage` | PIX L2 | pipeline state history: the work items that use a PSO (from a draw's Global ID or PSO ids) |
+| `gpu.warnings` | PIX L2 | PIX warnings per group (static/dynamic analysis, sdk-layers = debug layer messages, warnings-analysis, ...) with instance tables |
+| `gpu.mesh` | PIX L2 | mesh at a draw: VS input (topology, buffers, positions, indices) and VS output vertices |
+| `gpu.shader-output` | PIX L2 | one pipeline stage's output at a draw: layout and decoded vertices |
 | `gpu.resources` | PIX API | resources: id, name, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement |
 | `gpu.objects` | PIX API | API objects exposed by the PIX API (resources, heaps) with per-type counts |
 | `gpu.screenshot` | pixtool | capture-time screenshot PNG |

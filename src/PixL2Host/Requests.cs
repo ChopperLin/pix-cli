@@ -18,11 +18,25 @@ internal static class Requests
         var timeout = TimeSpan.FromMilliseconds(request["stepTimeoutMs"]?.GetValue<int>() ?? 300_000);
         bool ignore = request["ignoreIncompatibilities"]?.GetValue<bool>() ?? false;
         int lockMs = request["analysisLockTimeoutMs"]?.GetValue<int>() ?? 15 * 60 * 1000;
+        SessionOptions.Apply(request);
 
         return op switch
         {
             "gpu.pixel-history" => PixelHistory.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.shader-references" => ShaderReferences.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.warnings" => Warnings.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.pso-usage" => PsoUsage.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.mesh-input" => Geometry.MeshInput(capture, request, timeout, ignore, lockMs),
+            "gpu.mesh" => Geometry.Mesh(capture, request, timeout, ignore, lockMs),
+            "gpu.shader-output" => Geometry.ShaderOutput(capture, request, timeout, ignore, lockMs),
             _ => throw new HostException("host.usage", $"Unknown request op '{op}'."),
         };
     }
+}
+
+/// <summary>Kept apart from <see cref="Session"/> so Requests itself binds no PIX types.</summary>
+internal static class SessionOptions
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Apply(JsonObject request) => Session.CleanTeardown = request["cleanTeardown"]?.GetValue<bool>() ?? false;
 }

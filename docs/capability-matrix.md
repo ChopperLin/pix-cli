@@ -50,17 +50,17 @@ Each row has exactly one status:
 |---|---:|---:|---:|
 | X — acquisition | 4 | 4 | 0 |
 | G0 — GPU capture, official slice | 8 | 8 | 4 |
-| G1 — event structure | 5 | 5 | 2 |
-| G2 — state at event | 8 | 8 | 5 |
+| G1 — event structure | 5 | 5 | 4 |
+| G2 — state at event | 8 | 8 | 7 |
 | G3 — resources | 8 | 8 | 7 |
-| G4 — geometry and shader execution | 5 | 5 | 0 |
+| G4 — geometry and shader execution | 5 | 5 | 2 |
 | G5 — performance inside a GPU capture | 5 | 5 | 0 |
 | G6 — ray tracing and work graphs | 4 | 4 | 0 |
 | G7 — editing and visualizers | 2 | 1 | 0 |
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
 | O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **23** |
+| **Total** | **67** | **63** | **29** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -96,8 +96,8 @@ GPU/driver (see survey).
 | G1.1 | Events view (tree) | Marker / command list / queue hierarchy with spans | API | `PIX_EVENT_INFO.Index/ParentIndex/CommandListId` per queue (fields undocumented; matched the pixtool oracle) | P2, G0.1 oracle | verified (`gpu.events --source api`: tree, all GPU queues, `commandListId`; CPU timeline queue refused, see survey) |
 | G1.2 | Event details | Typed API call parameters | API | `PIX_EVENT_INFO.ApiCallData` (XML: function element, parameters in call order, nested structs) | G1.1 | verified (`gpu.event`: parameters parsed from the XML, raw kept) |
 | G1.3 | API objects | Object inventory, names, types, details | API (partial) / L2 | `IPixGpuCaptureDocument::GetD3D12ApiObjects`: on 2610.28 it returns only resources and heaps (fixture 7/7, game 91,156 + 250); PSOs/root signatures come via program state (G2.x) | P2 | fixture-ready (`gpu.objects`; full inventory incl. queues/PSOs/fences still pending) |
-| G1.4 | Warnings / Checklist | Capture warnings and rule violations | L2 | `TitleWarningsGetRequest`, `ChecklistGetRuleDefinitionsRequest` | P2 | probe-lead |
-| G1.5 | Debug layer messages | Messages with event association | L2 | `D3DDebugMessagesControlViewModel` source | G0.4, G1.1 | probe-lead |
+| G1.4 | Warnings / Checklist | Capture warnings and rule violations | L2 | `TitleWarningsGetRequest` (`PIX_OP_GET_TITLE_WARNINGS`) per `PixTitleWarningGroup`, PIX's own `TitleWarningsSerializer` | P2 | verified (`gpu.warnings --group static-analysis / dynamic-analysis / warnings-analysis`: fixture instances point at the oracle's objects — inefficient clear colour at Clear GID 4, split-barrier at barrier GID 7 on obj#6, structured buffer on compute PSO obj#12 at GID 2, root signature obj#11; `gpu-validation` is cancelled by PIX on this path (`l2.request_cancelled`), `driver-reported` is E_NOTIMPL on the RTX 5080 (`feature.unsupported_by_adapter`)) |
+| G1.5 | Debug layer messages | Messages with event association | L2 | `TitleWarningsGetRequest` with `PIX_WARNING_GROUP_SDK_LAYERS` (debug-layer replay inside PIX) | G0.4, G1.1 | verified (`gpu.warnings --group sdk-layers`: fixture clean (0); DLSSRR-OFF 4 debug-layer messages, e.g. "Create sampler comparison func ignored" with 177 instances and per-instance message text, ~30 s request) |
 
 ## G2 — state at an event
 
@@ -109,8 +109,8 @@ GPU/driver (see survey).
 | G2.4 | Descriptor heaps | Heap contents, descriptor fields | API (partial) / L2 | `IPixD3D12DescriptorHeap::GetDescriptorHeapDesc`, per-binding heap index; whole heap: `HeapDescriptorFieldsRequest` | G1.3 | probe-lead |
 | G2.5 | Samplers | Sampler descriptions | API | `IPixSampler::GetSamplerDesc`, `IPixStaticSampler` | G2.2 | verified (`gpu.state` sampler and static sampler descriptions) |
 | G2.6 | Shader views | Bound shaders: identity, DXIL/ISA disassembly, HLSL source, PDB status | API | `IPixGpuProgram::GetShaders` → `IPixShader` → `GetNodes(SOURCE_CODE/IL/ISA)` → `IPixShaderNode::GetCode`; needs a running analysis | G2.1 | verified, partial (`gpu.shader`: entry point, target and HLSL source equal the fixture's `fixture.hlsl` after StartAnalysis; IL/ISA return E_NOTIMPL for the fixture's DXBC and the game's shaders; game source 0x8ABC0031; hash/size empty) |
-| G2.7 | State history | Where a state value was set | L2 | `GpuStateHistoryRequest` | G2.1 | probe-lead |
-| G2.8 | Shader references | Which events use a shader | L2 | `ShaderReferencesRequest` | G2.6 | probe-lead |
+| G2.7 | State history | Where a state value was set | L2 | 2610.28's Pipeline State History is PSO usage: `PIX_OP_GET_PSO_USAGE_HISTORY` (PSO API ids → Global IDs) | G2.1 | verified (`gpu.pso-usage`: fixture triangle PSO 10 → Draw GID 6, compute PSO 12 → Dispatch GID 2; `--global-id` resolves the bound PSO via the PIX API; raw ids that are not PSOs return empty and are labelled unverified) |
+| G2.8 | Shader references | Which events use a shader | L2 | `PIX_OP_GET_SHADER_REFS` (engine shader id = PIX API shader id, stage, Global IDs) | G2.6 | verified (`gpu.shader-references`: fixture VS 5 and PS 6 → Draw GID 6, CS 7 → Dispatch GID 2; blob fully accounted for) |
 
 ## G3 — resources
 
@@ -129,8 +129,8 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| G4.1 | Mesh viewer | VS input and output vertices | L2 | `MeshRequest`, `VSInputMeshInfoRequest` | G2.1 | probe-lead |
-| G4.2 | Shader output | Per-stage outputs | L2 | `ShaderOutputRequest` | G2.6 | probe-lead |
+| G4.1 | Mesh viewer | VS input and output vertices | L2 | `PIX_OP_GET_MESH_INFO` (MeshRequest form) + `PIX_OP_VIEW_BUFFER`; VS output via `ShaderOutputRequest` | G2.1 | verified (`gpu.mesh`: fixture Draw GID 6 TRILIST, 3 vertices, stride 20, POSITION R32G32B32_FLOAT, positions and VS SV_Position/TEXCOORD equal main.cpp; one replay session for both) |
+| G4.2 | Shader output | Per-stage outputs | L2 | `ShaderOutputRequest` (`PIX_OP_GET_SHADER_OUTPUT`): layout + raw vertices | G2.6 | verified, partial (`gpu.shader-output`: VS output equals the fixture oracle; PS output answers E_UNEXPECTED on this path) |
 | G4.3 | Shader debugger | Bounded run-to-completion trace for one pixel/vertex/thread | API-x | `IPixGpuCaptureAnalysisExperimental::GenerateShaderDebuggingTrace` → `IPixShaderDebuggingData` | G2.6, G3.7 | probe-lead |
 | G4.4 | Detect exceptions | Shader exceptions (NaN, OOB, ...) | L2 | `ShaderExceptionLogRequest`, `HaltOnExceptionsRequest` | G2.6 | probe-lead |
 | G4.5 | Shader stats | Invocation counts, instruction stats | API (partial) / L2 | `IPixShaderProfilingLive::ProfilePipeline` (per-instruction samples); counts: `ShaderTraceGetInvocationCountRequest` | G2.6 | probe-lead |

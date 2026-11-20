@@ -27,6 +27,32 @@ internal static class GpuL2
         return result.Data;
     }
 
+    /// <summary>Global ID → event on its GPU queue, from the PIX API event lists (cached per capture).</summary>
+    public static Dictionary<long, List<JsonObject>> GlobalIdIndex(OperationContext context, GpuPixtool.Run run)
+    {
+        var doc = GpuApi.Request(context, run, "document", new JsonObject { ["op"] = "gpu.document" });
+        var map = new Dictionary<long, List<JsonObject>>();
+        foreach (var q in doc["queues"]!.AsArray())
+        {
+            if (q!["type"]?.GetValue<string>() == "cpu") continue;
+            var (queue, events) = GpuApi.LoadEvents(context, run, q["id"]!.GetValue<uint>());
+            foreach (var e in events)
+            {
+                if (e.GlobalId is not long gid) continue;
+                if (!map.TryGetValue(gid, out var list)) map[gid] = list = new List<JsonObject>();
+                var ej = e.ToJson(includePath: true);
+                ej["queueId"] = queue["id"]!.DeepClone();
+                list.Add(ej);
+            }
+        }
+        return map;
+    }
+
+    /// <summary>L2 atoms resolve Global IDs to events through the official PIX API event lists.</summary>
+    public static void LabelEventSource(OperationContext context) =>
+        context.Provenance["supportingSources"] = new JsonArray(
+            JsonValue.Create("pix-api: queue event lists, to resolve each Global ID to its event (official)"));
+
     /// <summary>L2 supports only PIX's incompatibility override; other PIX API analysis flags have no L2 equivalent here.</summary>
     public static bool IgnoreIncompatibilities(OperationContext context)
     {
@@ -94,9 +120,8 @@ internal sealed class GpuPixelHistoryOperation : IOperation
             ["ignoreIncompatibilities"] = ignore,
         };
         var data = GpuL2.Request(context, run, "pixel-history", request);
-        var events = GlobalIdIndex(context, run);
-        context.Provenance["supportingSources"] = new JsonArray(
-            JsonValue.Create("pix-api: queue event lists, to resolve each record's Global ID to its event (official)"));
+        var events = GpuL2.GlobalIdIndex(context, run);
+        GpuL2.LabelEventSource(context);
 
         var outPixels = new JsonArray();
         foreach (var p in data["pixels"]!.AsArray())
@@ -167,26 +192,5 @@ internal sealed class GpuPixelHistoryOperation : IOperation
             o["value"] = d["value"]!.DeepClone();
         }
         return o;
-    }
-
-    /// <summary>Global ID → event on its GPU queue, from the PIX API event lists (cached per capture).</summary>
-    private static Dictionary<long, List<JsonObject>> GlobalIdIndex(OperationContext context, GpuPixtool.Run run)
-    {
-        var doc = GpuApi.Request(context, run, "document", new JsonObject { ["op"] = "gpu.document" });
-        var map = new Dictionary<long, List<JsonObject>>();
-        foreach (var q in doc["queues"]!.AsArray())
-        {
-            if (q!["type"]?.GetValue<string>() == "cpu") continue;
-            var (queue, events) = GpuApi.LoadEvents(context, run, q["id"]!.GetValue<uint>());
-            foreach (var e in events)
-            {
-                if (e.GlobalId is not long gid) continue;
-                if (!map.TryGetValue(gid, out var list)) map[gid] = list = new List<JsonObject>();
-                var ej = e.ToJson(includePath: true);
-                ej["queueId"] = queue["id"]!.DeepClone();
-                list.Add(ej);
-            }
-        }
-        return map;
     }
 }
