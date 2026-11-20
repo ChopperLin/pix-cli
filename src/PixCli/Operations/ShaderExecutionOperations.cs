@@ -104,6 +104,8 @@ internal sealed class GpuShaderDebugOperation : IOperation
             GpuPixtool.Capture, DrawTarget.GlobalId, DrawTarget.ExpectName, ShaderInvocations.Stage,
             new ParameterSpec("invocation", "string", true, "cs: dispatch thread id x[,y,z]; ms/as/node: thread id x[,y,z]; raygen: launch index x[,y,z]; ps: pixel x,y[,primitiveId]; vs: vertex id[,instance id]; gs: primitive id[,GS instance]; hs: primitive id[,control point]; ds: primitive id."),
             new ParameterSpec("max-steps", "int", false, "Bound on stepped instructions; steps.completed says whether the end was reached.", "4096"),
+            new ParameterSpec("steps-artifact", "path", false, "Page the steps of an earlier gpu.shader-debug / gpu.shader-debug-batch result (its stepsArtifact.path) without a replay; "
+                + "--capture, --global-id, --stage and --invocation must name the same trace (verified). --max-steps and --analysis-flags do not apply."),
             Page.CursorParameter, Page.LimitParameter, GpuApi.QueueId,
             new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
             GpuPixtool.Timeout,
@@ -112,20 +114,31 @@ internal sealed class GpuShaderDebugOperation : IOperation
 
     public JsonNode Execute(OperationContext context)
     {
-        GpuL2.Label(context, "PIX_OP_GET_DXBC_SHADER_TRACE + PIX_OP_GET_SHADER_DEBUG_* (step, variables, call stack)");
         string stage = ShaderInvocations.ParseStage(context);
         var inv = ShaderInvocations.Parse(stage, context.Args.Get("invocation"), allowMany: false, max: 1)[0];
-        int maxSteps = context.GetInt("max-steps", 4096, 1, 1_000_000);
         var page = Page.From(context);
+        if (context.Args.Get("steps-artifact") is { } stepsPath) return ShaderSteps.PageFromArtifact(context, Spec.Name, stepsPath, stage, inv, page);
+
+        GpuL2.Label(context, "PIX_OP_GET_DXBC_SHADER_TRACE + PIX_OP_GET_SHADER_DEBUG_* (step, variables, call stack)");
+        int maxSteps = context.GetInt("max-steps", 4096, 1, 1_000_000);
         bool ignore = GpuL2.IgnoreIncompatibilities(context);
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var ev = DrawTarget.Resolve(context, run, out uint gid);
         GpuL2.LabelEventSource(context);
-        var data = GpuL2.Request(context, run, "shader-debug", new JsonObject
-        {
-            ["op"] = "gpu.shader-debug", ["globalId"] = gid, ["stage"] = stage, ["invocation"] = inv,
-            ["maxSteps"] = maxSteps, ["artifactDir"] = Path.GetFullPath(run.RunDirectory), ["ignoreIncompatibilities"] = ignore,
-        });
+        var data = GpuL2.Request(context, run, "shader-debug", HostRequest(gid, stage, inv, maxSteps, run.RunDirectory, ignore));
+        var steps = ShaderSteps.Write(Path.Combine(run.RunDirectory, "shader-debug.steps.json"), run, ev, gid, stage, inv, maxSteps, data);
+        return Shape(data, ev, stage, page, maxSteps, steps);
+    }
+
+    internal static JsonObject HostRequest(uint gid, string stage, JsonObject inv, int maxSteps, string artifactDir, bool ignore) => new()
+    {
+        ["op"] = "gpu.shader-debug", ["globalId"] = gid, ["stage"] = stage, ["invocation"] = inv.DeepClone(),
+        ["maxSteps"] = maxSteps, ["artifactDir"] = Path.GetFullPath(artifactDir), ["ignoreIncompatibilities"] = ignore,
+    };
+
+    /// <summary>The host's debug data as the atom reports it, with one page of steps and the steps artifact that holds them all.</summary>
+    internal static JsonObject Shape(JsonObject data, JsonObject ev, string stage, Page page, int maxSteps, JsonObject stepsArtifact)
+    {
         var steps = data["steps"]!.AsObject();
         var items = steps["items"]!.AsArray().Select(s => s!).ToList();
         var paged = page.Apply(items, s => s.DeepClone());
@@ -133,7 +146,7 @@ internal sealed class GpuShaderDebugOperation : IOperation
         paged["maxSteps"] = maxSteps;
         return new JsonObject
         {
-            ["event"] = ev,
+            ["event"] = ev.DeepClone(),
             ["stage"] = stage,
             ["invocation"] = data["invocation"]!.DeepClone(),
             ["trace"] = ShaderTraceFacts.WithContainer(data["trace"]!.AsObject()),
@@ -141,12 +154,17 @@ internal sealed class GpuShaderDebugOperation : IOperation
             ["sourceFile"] = data["sourceFile"]?.DeepClone(),
             ["start"] = data["start"]!.DeepClone(),
             ["steps"] = paged,
+            ["stepsArtifact"] = stepsArtifact,
             ["end"] = data["end"]!.DeepClone(),
             ["final"] = data["final"]!.DeepClone(),
             ["timings"] = data["timings"]?.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
             ["ilType"] = data["trace"]?["ilType"]?.DeepClone(),
-            ["note"] = "Values come from PIX's capture shader trace: PIX_OP_GET_DXBC_SHADER_TRACE, the GUI's only capture path (not GPU-based: "
+            ["note"] = Note,
+        };
+    }
+
+    internal const string Note = "Values come from PIX's capture shader trace: PIX_OP_GET_DXBC_SHADER_TRACE, the GUI's only capture path (not GPU-based: "
                 + "PIX_OP_GET_GPU_SHADER_TRACE answers E_PIX_SHADER_DEBUG_NO_GPU_DEBUG on this adapter; on the fixtures and on a game draw values equal the GPU's output). "
                 + "Despite the opcode's name it traces DXIL shaders too: ilType says which IL the traced container holds (dxil: a DXIL part; dxbc: SHEX/SHDR). "
                 + "raygen: the trace does not follow TraceRay into hit/miss shaders (the payload keeps its pre-call value). "
@@ -156,7 +174,164 @@ internal sealed class GpuShaderDebugOperation : IOperation
                 + "Values are PIX's text (DXBC: hex; DXIL: value with hex, registers are SSA values %N) with bit reinterpretations of the hex; pixNanOrInf is PIX's per-value flag, which also marks integer bit patterns "
                 + "(e.g. 0xffffffff masks) that read as NaN. steps.completed=false means --max-steps stopped the walk; 'end' is the last "
                 + "instruction (normally ret), which PIX does not step past. sourceLevel=missing_pdb: PIX returned no debug information, "
-                + "so source lines, HLSL variables and the call stack are unavailable (IL registers still are).",
+                + "so source lines, HLSL variables and the call stack are unavailable (IL registers still are). "
+                + "stepsArtifact holds every step of this trace; page it with gpu.shader-debug --steps-artifact <path> (no replay).";
+}
+
+/// <summary>
+/// U12: the full step list of one shader-debug trace as a run artifact (schema pix-cli-shader-steps/1),
+/// written once per trace, with its identity (capture key, PIX build, event, stage, invocation) and
+/// SHA-256 in a sidecar, so later pages come from the file instead of re-running the trace.
+/// </summary>
+internal static class ShaderSteps
+{
+    public const string Schema = "pix-cli-shader-steps/1";
+
+    public static JsonObject Write(string path, GpuPixtool.Run run, JsonObject ev, uint gid, string stage, JsonObject inv, int maxSteps, JsonObject data)
+    {
+        var steps = data["steps"]!.AsObject();
+        var doc = new JsonObject
+        {
+            ["schema"] = Schema,
+            ["capture"] = run.Capture.ToKey(),
+            ["pix"] = run.Install.ToProvenance(),
+            ["event"] = ev.DeepClone(),
+            ["globalId"] = gid,
+            ["stage"] = stage,
+            ["invocationRequest"] = inv.DeepClone(),
+            ["invocation"] = data["invocation"]?.DeepClone(),
+            ["maxSteps"] = maxSteps,
+            ["completed"] = steps["completed"]?.DeepClone(),
+            ["trace"] = data["trace"]?.DeepClone(),
+            ["start"] = data["start"]?.DeepClone(),
+            ["end"] = data["end"]?.DeepClone(),
+            ["steps"] = steps["items"]!.DeepClone(),
+        };
+        byte[] bytes = System.Text.Encoding.UTF8.GetBytes(doc.ToJsonString());
+        File.WriteAllBytes(path, bytes);
+        string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        File.WriteAllText(path + ".sha256", sha);
+        return new JsonObject { ["path"] = path, ["bytes"] = bytes.LongLength, ["sha256"] = sha, ["stepCount"] = steps["items"]!.AsArray().Count, ["schema"] = Schema };
+    }
+
+    /// <summary>One page of a steps artifact; the capture, Global ID, stage and invocation must be the artifact's (rule 5, rule 10).</summary>
+    public static JsonObject PageFromArtifact(OperationContext context, string operation, string path, string stage, JsonObject inv, Page page)
+    {
+        context.Provenance["source"] = "artifact";
+        context.Provenance["sourceSupport"] = $"saved {Schema} artifact of an earlier pix-l2 shader trace (identity and SHA-256 verified); no replay";
+        string full = Path.GetFullPath(path);
+        if (!File.Exists(full)) throw new PixCliException(ErrorCodes.CaptureNotFound, $"No steps artifact at {full}.");
+        if (!File.Exists(full + ".sha256"))
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, $"{full} has no .sha256 sidecar; it was not written by gpu.shader-debug.");
+        byte[] bytes = File.ReadAllBytes(full);
+        string sha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        if (sha != File.ReadAllText(full + ".sha256").Trim())
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, $"{full} changed since it was written (SHA-256 differs from its sidecar).");
+        var doc = JsonNode.Parse(bytes)!.AsObject();
+        if (doc["schema"]?.GetValue<string>() != Schema) throw new PixCliException(ErrorCodes.ArtifactInvalid, $"{full} is not a {Schema} artifact.");
+
+        using var run = GpuPixtool.Prepare(context, operation);
+        var key = run.Capture.ToKey();
+        string? gidArg = context.Args.Get("global-id");
+        var mismatches = new List<string>();
+        if (doc["capture"]?["sha256"]?.GetValue<string>() != key["sha256"]?.GetValue<string>()) mismatches.Add("capture");
+        if (doc["pix"]?["buildTag"]?.GetValue<string>() != run.Install.ToProvenance()["buildTag"]?.GetValue<string>()) mismatches.Add("PIX build");
+        if (gidArg == null || doc["globalId"]?.GetValue<uint>().ToString(System.Globalization.CultureInfo.InvariantCulture) != gidArg) mismatches.Add("global-id");
+        if (doc["stage"]?.GetValue<string>() != stage) mismatches.Add("stage");
+        if (doc["invocationRequest"]?.ToJsonString() != inv.ToJsonString()) mismatches.Add("invocation");
+        if (context.Args.Get("expect-name") is { } expected && doc["event"]?["name"]?.GetValue<string>() != expected) mismatches.Add("expect-name");
+        if (mismatches.Count > 0)
+            throw new PixCliException(ErrorCodes.ArtifactInvalid, $"The steps artifact belongs to another trace ({string.Join(", ", mismatches)} differ).", null,
+                new JsonObject { ["artifact"] = new JsonObject { ["capture"] = doc["capture"]?.DeepClone(), ["globalId"] = doc["globalId"]?.DeepClone(), ["stage"] = doc["stage"]?.DeepClone(), ["invocation"] = doc["invocationRequest"]?.DeepClone() } });
+
+        var items = doc["steps"]!.AsArray().Select(s => s!).ToList();
+        var paged = page.Apply(items, s => s.DeepClone());
+        paged["completed"] = doc["completed"]?.DeepClone();
+        paged["maxSteps"] = doc["maxSteps"]?.DeepClone();
+        return new JsonObject
+        {
+            ["event"] = doc["event"]?.DeepClone(),
+            ["stage"] = stage,
+            ["invocation"] = doc["invocation"]?.DeepClone(),
+            ["start"] = doc["start"]?.DeepClone(),
+            ["steps"] = paged,
+            ["stepsArtifact"] = new JsonObject { ["path"] = full, ["bytes"] = bytes.LongLength, ["sha256"] = sha, ["stepCount"] = items.Count, ["schema"] = Schema },
+            ["end"] = doc["end"]?.DeepClone(),
+            ["note"] = "Steps paged from the saved artifact of an earlier trace (no replay); final registers, HLSL variables and the call stack are in that call's result. " + GpuShaderDebugOperation.Note,
+        };
+    }
+}
+
+/// <summary>
+/// U3: gpu.shader-debug for several invocations of one draw/dispatch in ONE L2 host process and ONE
+/// analysis session (one StartAnalysis instead of one per invocation). Each invocation gets its own
+/// trace (generated fresh, rule 5), its own trace/DXBC/PDB files and steps artifact in its own
+/// sub-directory, the single atom's result shape with one page of steps, or its own error
+/// (debug.no_invocation for an uncovered pixel, ...). L2, build-pinned. Replays once.
+/// </summary>
+internal sealed class GpuShaderDebugBatchOperation : IOperation
+{
+    private const int MaxInvocations = 8;
+
+    public OperationSpec Spec { get; } = new(
+        "gpu.shader-debug-batch",
+        "Shader debugger for SEVERAL invocations (pixels, vertices or threads) of one draw/dispatch in one replay session: per invocation the result of gpu.shader-debug (first page of steps, full steps artifact, final IL registers, HLSL variables, call stack) or its own error. L2 (PIX internal requests, build-pinned). Replays once.",
+        "atom", "writesLocalArtifacts", GpuL2.Source,
+        new[]
+        {
+            GpuPixtool.Capture, DrawTarget.GlobalId, DrawTarget.ExpectName, ShaderInvocations.Stage,
+            new ParameterSpec("invocations", "string", true, $"Invocations separated by ';' in gpu.shader-debug's --invocation form (cs: x[,y,z]; ps: x,y[,primitiveId]; vs: vertex[,instance]; ...); a range a-b in the first coordinate expands. Max {MaxInvocations}."),
+            new ParameterSpec("max-steps", "int", false, "Bound on stepped instructions per invocation.", "4096"),
+            new ParameterSpec("limit", "int", false, $"Steps listed per invocation (1..{Page.MaxLimit}); every step is in the item's stepsArtifact.", Page.DefaultLimit.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            GpuApi.QueueId,
+            new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
+            GpuPixtool.Timeout,
+        },
+        new[] { "G4.3", "G4.6" });
+
+    public JsonNode Execute(OperationContext context)
+    {
+        GpuL2.Label(context, "PIX_OP_GET_DXBC_SHADER_TRACE + PIX_OP_GET_SHADER_DEBUG_* (several invocations, one analysis session)");
+        string stage = ShaderInvocations.ParseStage(context);
+        var invs = ShaderInvocations.Parse(stage, context.Args.Get("invocations"), allowMany: true, max: MaxInvocations);
+        if (invs.Select(i => i.ToJsonString()).Distinct().Count() != invs.Count)
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--invocations lists the same invocation twice.");
+        int maxSteps = context.GetInt("max-steps", 4096, 1, 1_000_000);
+        var page = new Page(0, context.GetInt("limit", Page.DefaultLimit, 1, Page.MaxLimit));
+        bool ignore = GpuL2.IgnoreIncompatibilities(context);
+        using var run = GpuPixtool.Prepare(context, Spec.Name);
+        var ev = DrawTarget.Resolve(context, run, out uint gid);
+        GpuL2.LabelEventSource(context);
+        var dirs = invs.Select((_, i) => Directory.CreateDirectory(Path.Combine(run.RunDirectory, $"item-{i}")).FullName).ToList();
+        var requests = invs.Select((inv, i) => GpuShaderDebugOperation.HostRequest(gid, stage, inv, maxSteps, dirs[i], ignore)).ToList();
+        var (items, batch) = GpuL2.RequestBatch(context, run, "shader-debug-batch", requests, ignore);
+
+        var outItems = new JsonArray();
+        foreach (var it in items)
+        {
+            var o = new JsonObject { ["index"] = it.Index, ["invocationRequest"] = invs[it.Index].DeepClone(), ["ok"] = it.Ok };
+            if (it.Ok)
+            {
+                var steps = ShaderSteps.Write(Path.Combine(dirs[it.Index], "shader-debug.steps.json"), run, ev, gid, stage, invs[it.Index], maxSteps, it.Data!);
+                var shaped = GpuShaderDebugOperation.Shape(it.Data!, ev, stage, page, maxSteps, steps);
+                shaped.Remove("event");
+                shaped.Remove("note");
+                shaped.Remove("session");
+                foreach (var (k, v) in shaped) o[k] = v?.DeepClone();
+            }
+            else o["error"] = it.Error;
+            outItems.Add(o);
+        }
+        return new JsonObject
+        {
+            ["event"] = ev,
+            ["stage"] = stage,
+            ["itemCount"] = items.Count,
+            ["okCount"] = items.Count(i => i.Ok),
+            ["items"] = outItems,
+            ["timings"] = GpuL2.BatchTimings(batch, items),
+            ["note"] = "One analysis session serves every invocation; each item generates its own trace (rule 5) and keeps its own files under item-<index>/. "
+                + "An item PIX refuses keeps its own error; a timeout or device removal stops the batch and the remaining items are batch.not_run. " + GpuShaderDebugOperation.Note,
         };
     }
 }

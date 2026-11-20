@@ -28,6 +28,7 @@ internal sealed class GpuResourceOperation : IOperation
             new ParameterSpec("before", "bool", false, "true: contents immediately before the event instead of after.", "false"),
             new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] to decode (max 64)."),
             new ParameterSpec("png", "bool", false, "Also write a PNG: 8-bit RGBA/BGRA and BC1-BC5/BC7 as stored; other decodable formats with the recorded default display mapping (see gpu.texture-render).", "false"),
+            TextureOrigin.Parameter,
             GpuApi.QueueId,
             GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
@@ -45,6 +46,7 @@ internal sealed class GpuResourceOperation : IOperation
         if ((idArg == null) == (nameArg == null))
             throw new PixCliException(ErrorCodes.UsageInvalidArgument, "Pass exactly one of --api-object-id or --resource-name.");
         var pixels = ParsePixels(context.Args.Get("pixel"));
+        bool screen = TextureOrigin.Screen(context);
         bool before = Bool(context, "before");
         bool png = Bool(context, "png");
 
@@ -101,9 +103,14 @@ internal sealed class GpuResourceOperation : IOperation
             string format = fp["format"]!.GetValue<string>();
             int rowPitch = fp["rowPitch"]!.GetValue<int>(), width = fp["width"]!.GetValue<int>(), height = fp["height"]!.GetValue<int>();
             if (pixels.Count > 0)
-                result["pixels"] = new JsonArray(pixels.Select(p => (JsonNode)(p.X < width && p.Y < height
+            {
+                var texels = TextureOrigin.Pixels(pixels, screen, height, "--pixel");
+                var values = new JsonArray(texels.Select(p => (JsonNode)(p.X < width && p.Y < height
                     ? TexelDecoder.Decode(bytes, format, rowPitch, p.X, p.Y)
                     : new JsonObject { ["x"] = p.X, ["y"] = p.Y, ["error"] = "pixel.out_of_range" })).ToArray());
+                result["pixels"] = screen ? TextureOrigin.Annotate(values, pixels) : values;
+                result["origin"] = TextureOrigin.Describe(screen, height);
+            }
             if (png)
             {
                 string pngPath = run.Artifact(label + ".png");
@@ -212,6 +219,7 @@ internal sealed class GpuResourceBatchOperation : IOperation
             GpuPixtool.Capture,
             new ParameterSpec("reads", "string", true, $"Reads separated by ';', each globalId,apiObjectId[,subresource[,before|after[,viewFormat]]] (default subresource 0, after; viewFormat overrides --interpret-as for that read's --pixel decode and is recorded), e.g. '2832,60532;2779,63634,0,after,R32_FLOAT'. Max {MaxReads}."),
             new ParameterSpec("pixel", "list", false, "Texel coordinates x,y[;x,y...] decoded in every texture read (max 64)."),
+            TextureOrigin.Parameter,
             TextureInputs.InterpretAs,
             TextureInputs.Domain,
             GpuApi.QueueId,
@@ -254,6 +262,7 @@ internal sealed class GpuResourceBatchOperation : IOperation
         var pixels = GpuResourceOperation.ParsePixels(context.Args.Get("pixel"));
         string? interpretAs = context.Args.Get("interpret-as");
         bool normalize = TextureInputs.Normalize(context);
+        bool screen = TextureOrigin.Screen(context);
 
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var (queue, events) = GpuApi.LoadEvents(context, run, GpuApi.ParseQueueId(context));
@@ -316,7 +325,7 @@ internal sealed class GpuResourceBatchOperation : IOperation
                 TextureInputs.WriteSidecar(bin, run, context, queue, ev, h);
                 item["textureArtifact"] = Path.ChangeExtension(bin, null) + ".texture.json";
                 if (pixels.Count > 0)
-                    item["pixels"] = DecodePixels(bytes, fp, r.InterpretAs ?? interpretAs, normalize, pixels);
+                    item["pixels"] = DecodePixels(bytes, fp, r.InterpretAs ?? interpretAs, normalize, pixels, screen);
             }
             else
             {
@@ -335,8 +344,11 @@ internal sealed class GpuResourceBatchOperation : IOperation
     }
 
     /// <summary>Texel values through the texture decoder (so --interpret-as covers TYPELESS); decode failures stay on the item.</summary>
-    private static JsonNode DecodePixels(byte[] bytes, JsonObject fp, string? interpretAs, bool normalize, List<(int X, int Y)> pixels)
+    private static JsonNode DecodePixels(byte[] bytes, JsonObject fp, string? interpretAs, bool normalize, List<(int X, int Y)> pixels, bool screen)
     {
+        int height = fp["height"]!.GetValue<int>();
+        if (screen && pixels.Any(p => p.Y >= height))
+            return new JsonObject { ["error"] = ErrorCodes.UsageInvalidArgument, ["message"] = $"A screen row is outside this read's {height} rows." };
         var input = new TextureInput(new JsonObject(), bytes, fp["format"]!.GetValue<string>(), fp["width"]!.GetValue<int>(), fp["height"]!.GetValue<int>(), fp["rowPitch"]!.GetValue<int>());
         TextureImage img;
         JsonObject decode;
@@ -345,7 +357,13 @@ internal sealed class GpuResourceBatchOperation : IOperation
         {
             return new JsonObject { ["error"] = ex.Code, ["message"] = ex.Message };
         }
-        return new JsonObject { ["decode"] = decode, ["texels"] = PixelValues(img, pixels) };
+        if (!screen) return new JsonObject { ["decode"] = decode, ["texels"] = PixelValues(img, pixels) };
+        return new JsonObject
+        {
+            ["decode"] = decode,
+            ["origin"] = TextureOrigin.Describe(true, height),
+            ["texels"] = TextureOrigin.Annotate(PixelValues(img, TextureOrigin.Pixels(pixels, true, height, "--pixel")), pixels),
+        };
     }
 
     /// <summary>Decoded channel values at texels; NaN / Inf as strings, out-of-range coordinates as an item error.</summary>

@@ -20,6 +20,13 @@ internal static class Requests
         int lockMs = request["analysisLockTimeoutMs"]?.GetValue<int>() ?? 15 * 60 * 1000;
         SessionOptions.Apply(request);
 
+        if (op == "gpu.l2-batch") return Batch.Run(capture, request, timeout, ignore, lockMs);
+        return Dispatch(op, capture, request, timeout, ignore, lockMs);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static JsonObject Dispatch(string op, string capture, JsonObject request, TimeSpan timeout, bool ignore, int lockMs)
+    {
         return op switch
         {
             "gpu.pixel-history" => PixelHistory.Run(capture, request, timeout, ignore, lockMs),

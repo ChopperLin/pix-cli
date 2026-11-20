@@ -302,6 +302,7 @@ internal sealed class GpuTextureStatsOperation : IOperation
             new ParameterSpec("max-non-finite", "int", false, "NaN/Inf texels listed with coordinates (row-major; totals are exact).", "20"),
             new ParameterSpec("exclude-at-least", "string", false, "Drop texels where any selected channel is >= this value (sentinels such as a miss distance 10000 or a half-float 65024 fill); the excluded count is reported."),
             new ParameterSpec("pixel", "list", false, "Also return the decoded values of these texels x,y[;x,y...] (max 64), independent of regions and filters."),
+            TextureOrigin.Parameter,
             GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
@@ -317,10 +318,11 @@ internal sealed class GpuTextureStatsOperation : IOperation
         var pct = TextureInputs.Doubles(context, "percentiles", "0,1,5,25,50,75,95,99,100");
         if (pct.Any(p => p < 0 || p > 100)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--percentiles must lie in [0, 100].");
 
+        bool screen = TextureOrigin.Screen(context);
         var input = TextureInputs.Load(context, Spec.Name, "");
         TextureInputs.Label(context, input);
         var (img, decode) = input.Decode(context.Args.Get("interpret-as"), normalize);
-        var regions = TextureInputs.Regions(context.Args.Get("region"), img, 16);
+        var regions = TextureInputs.Regions(TextureOrigin.Regions(context.Args.Get("region"), screen, img.Height), img, 16);
         var channels = TextureInputs.Channels(context.Args.Get("channels"), img);
         List<TextureSeries> derived;
         try
@@ -340,18 +342,24 @@ internal sealed class GpuTextureStatsOperation : IOperation
         else if (derived.Count > 0) topBy = derived[0];
         var options = new TextureStats.Options(pct, TextureInputs.Doubles(context, "above", null), TextureInputs.Doubles(context, "below", null),
             top, topBy, texelsMode == "nonzero", maxNonFinite, TextureInputs.Double(context, "exclude-at-least"));
-        var pixels = GpuResourceOperation.ParsePixels(context.Args.Get("pixel"));
+        var screenPixels = GpuResourceOperation.ParsePixels(context.Args.Get("pixel"));
+        var pixels = TextureOrigin.Pixels(screenPixels, screen, img.Height, "--pixel");
 
         var result = new JsonObject
         {
             ["source"] = input.Source,
             ["decode"] = decode,
+            ["origin"] = TextureOrigin.Describe(screen, img.Height),
             ["regions"] = new JsonArray(regions.Select(r => (JsonNode)TextureStats.Compute(img, r, channels, derived, options)).ToArray()),
             ["rules"] = "Row-major visit, Neumaier sums in double; min/max/mean/stddev(population)/percentiles over finite values only; NaN/+Inf/-Inf counted apart; "
                 + "percentile = nearest rank ceil(p/100*N); zero: v == 0; denormal: finite non-zero |v| below the source format's smallest normal (float channels only, else null); "
                 + "above: v > t (+Inf counts), below: v < t (-Inf counts); derived series are NaN if any input is NaN; top-N: largest finite first, ties by y then x.",
         };
-        if (pixels.Count > 0) result["pixels"] = GpuResourceBatchOperation.PixelValues(img, pixels);
+        if (pixels.Count > 0)
+        {
+            var values = GpuResourceBatchOperation.PixelValues(img, pixels);
+            result["pixels"] = screen ? TextureOrigin.Annotate(values, screenPixels) : values;
+        }
         return result;
     }
 }
@@ -379,6 +387,7 @@ internal sealed class GpuTextureRenderOperation : IOperation
             new ParameterSpec("srgb-encode", "bool", false, "Apply the sRGB transfer curve before quantising (multi-channel or gray). Default: true for reinhard, else false."),
             new ParameterSpec("palette", "string", false, "Single channel: turbo (false colour) or gray.", "turbo"),
             new ParameterSpec("scale", "int", false, "Integer nearest-neighbour upscale (1..16).", "1"),
+            TextureOrigin.Parameter,
             GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
@@ -389,10 +398,11 @@ internal sealed class GpuTextureRenderOperation : IOperation
     {
         bool normalize = TextureInputs.Normalize(context);
         int scale = context.GetInt("scale", 1, 1, 16);
+        bool screen = TextureOrigin.Screen(context);
         var input = TextureInputs.Load(context, Spec.Name, "");
         TextureInputs.Label(context, input);
         var (img, decode) = input.Decode(context.Args.Get("interpret-as"), normalize);
-        var region = TextureInputs.Regions(context.Args.Get("region"), img, 1)[0];
+        var region = TextureInputs.Regions(TextureOrigin.Regions(context.Args.Get("region"), screen, img.Height), img, 1)[0];
         if ((long)region.W * scale * region.H * scale > 64L * 1024 * 1024)
             throw new PixCliException(ErrorCodes.UsageInvalidArgument, "The rendered image would exceed 64 Mpixel; reduce --region or --scale.");
         var mapping = Mapping(context, img, region, scale);
@@ -403,6 +413,8 @@ internal sealed class GpuTextureRenderOperation : IOperation
         {
             ["source"] = input.Source,
             ["decode"] = decode,
+            ["origin"] = TextureOrigin.Describe(screen, img.Height),
+            ["region"] = new JsonObject { ["x"] = region.X, ["y"] = region.Y, ["w"] = region.W, ["h"] = region.H, ["coordinates"] = "texture" },
             ["png"] = png,
             ["mapping"] = description,
             ["warning"] = "The PNG is a display rendering through the recorded mapping, not the texture's values; use gpu.texture-stats, gpu.resource --pixel or the bytes artifact for values.",
@@ -489,6 +501,7 @@ internal sealed class GpuTextureCompareOperation : IOperation
             new ParameterSpec("top", "int", false, "Texels with the largest difference listed with both values (0..100).", "10"),
             new ParameterSpec("diff-png", "bool", false, "Write a difference PNG (identical black, differing turbo by max |a-b|).", "false"),
             new ParameterSpec("diff-range", "string", false, "Diff PNG: |a-b| shown at the top of the palette. Default: the largest finite difference."),
+            TextureOrigin.Parameter,
             GpuReplayCheckOperation.Flags, GpuReplayCheckOperation.PowerState,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
@@ -504,6 +517,7 @@ internal sealed class GpuTextureCompareOperation : IOperation
         int maxRegions = context.GetInt("max-regions", 20, 0, 1000), top = context.GetInt("top", 10, 0, 100);
         bool diffPng = TextureInputs.Bool(context, "diff-png", false);
         double? diffRange = TextureInputs.Double(context, "diff-range");
+        bool screen = TextureOrigin.Screen(context);
 
         var a = TextureInputs.Load(context, Spec.Name, "");
         var b = TextureInputs.Load(context, Spec.Name, "b-");
@@ -519,7 +533,7 @@ internal sealed class GpuTextureCompareOperation : IOperation
                 });
         var (imgA, decodeA) = a.Decode(ia, normalize);
         var (imgB, _) = b.Decode(ib, normalize);
-        var region = TextureInputs.Regions(context.Args.Get("region"), imgA, 1)[0];
+        var region = TextureInputs.Regions(TextureOrigin.Regions(context.Args.Get("region"), screen, imgA.Height), imgA, 1)[0];
         var channels = TextureInputs.Channels(context.Args.Get("channels"), imgA);
         var result = TextureCompare.Compare(imgA, imgB, region, channels, new TextureCompare.Options(tol, rtol, pct, maxRegions, top), out var differs, out var key);
         var o = new JsonObject
@@ -528,6 +542,7 @@ internal sealed class GpuTextureCompareOperation : IOperation
             ["b"] = b.Source,
             ["decode"] = decodeA,
             ["sameBytes"] = a.Source["artifact"]?["sha256"]?.GetValue<string>() is { } sa && sa == b.Source["artifact"]?["sha256"]?.GetValue<string>(),
+            ["origin"] = TextureOrigin.Describe(screen, imgA.Height),
             ["tolerance"] = new JsonObject { ["absolute"] = tol, ["relative"] = rtol },
             ["comparison"] = result,
             ["rules"] = "A channel differs when |a-b| > max(tolerance, relative-tolerance*max(|a|,|b|)), or exactly one side is NaN, or the sides are unequal infinities / infinity vs finite; NaN vs NaN is equal. "

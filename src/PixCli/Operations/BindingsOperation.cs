@@ -98,6 +98,7 @@ internal sealed class GpuBindingsOperation : IOperation
         }
 
         var all = data["bindPoints"]!.AsArray().Select(b => b!.AsObject()).ToList();
+        HeapBacking.AnnotateBindings(context, run, all);
         var items = all
             .Where(b => stage == null || b["stage"]!.GetValue<string>() == stage)
             .Where(b => !referencedOnly || b["referenced"]!.GetValue<bool>())
@@ -127,6 +128,7 @@ internal sealed class GpuBindingsOperation : IOperation
             ["note"] = "PIX's Pipeline view, verbatim: 'invalid' is PIX's invalid-descriptor mark (the record's HRESULT failed); dynamicIndex is set only for root-signature-sourced records. "
                 + "state.status 'not_shown_by_pix_on_windows': PIX's Pipeline view shows no per-binding state for D3D12 on Windows and the engine leaves it unset; per-event states and barriers are gpu.resource-states. "
                 + "engineResourceId is PIX's internal id, valid only within one analysis. "
+                + "resource.sizeState wrapped_negative: PIX's size wrapped below zero (sizeBytes null, raw kept); when the resource is a heap the binding is heapBacked and resource.placement names the heap offset and the placed resource covering it (gpu.heaps). "
                 + "Heap-indexed (SM 6.6 bindless) resources and dynamic-index verdicts on descriptor tables appear only after PIX's Gather Accessed Resources pass "
                 + "(--gather-accessed true); heap-indexed records carry no dynamic-index verdict (PIX gives one only to root-signature-sourced records).",
         };

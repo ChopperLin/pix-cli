@@ -69,6 +69,24 @@ internal sealed class GpuShaderTablesOperation : IOperation
             if (!wanted.Contains(names.First(n => n.Value == key).Key)) continue;
             tables[key] = Table(key, state["shaderTables"]?[key] as JsonObject, call.GetValueOrDefault(field), maxRecords);
         }
+        // U5: tables whose start address lies in a heap: the placed resource covering the call's start offset (gpu.heaps).
+        var heapTables = tables.Select(t => t.Value as JsonObject).Where(t => t?["resource"]?["kind"]?.GetValue<string>() == "heap").ToList();
+        if (heapTables.Count > 0)
+        {
+            var heaps = HeapBacking.Heaps(context, run);
+            foreach (var t in heapTables)
+            {
+                var r = t!["resource"]!.AsObject();
+                ulong heapId = r["apiObjectId"]!.GetValue<ulong>();
+                if (L(t["dispatchRange"]?["startOffset"]) is long off && t["dispatchRange"]?["resource"]?.GetValue<string>() == $"obj#{heapId}" && heaps.TryGetValue(heapId, out var heap))
+                {
+                    var placement = HeapBacking.Placement(heap, (ulong)off);
+                    placement["offsetBasis"] = "the DispatchRays call's StartAddress {Offset, ResourceOrHeap} (PIX ApiCallData)";
+                    r["placement"] = placement;
+                }
+                else r["placement"] = new JsonObject { ["state"] = "unknown", ["reason"] = "The call's start address does not name this heap with an offset." };
+            }
+        }
         return new JsonObject
         {
             ["event"] = ev,

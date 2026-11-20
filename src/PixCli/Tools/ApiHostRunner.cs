@@ -52,6 +52,9 @@ public sealed class ApiHostRunner
 
     public sealed record Result(JsonObject Data, JsonObject Invocation);
 
+    /// <summary>How long the CLI waits for the host's engine process to exit on its own before ending it (U15).</summary>
+    public static readonly TimeSpan EngineWaitBound = TimeSpan.FromSeconds(15);
+
     public Result Run(string label, JsonObject request, TimeSpan timeout)
     {
         string host = hostPath ?? Locate(kind) ?? throw new PixCliException(ErrorCodes.ApiHostMissing,
@@ -66,8 +69,12 @@ public sealed class ApiHostRunner
         // Five arguments (never exactly one: see AGENTS.md rule 13).
         var args = new[] { "--pix-dir", install.InstallDir, "--expect-build", build, "--request", requestPath, "--response", responsePath };
         var result = BoundedProcess.Run(host, args, runDirectory, label, timeout);
+        // Rule 8 / U15: the host's own WinPixEngineHost.exe must be gone before the CLI returns (bounded wait, then ended).
+        var engineTeardown = EngineTeardown.WaitForEngines(result.ProcessId, result.StartedUtc, EngineWaitBound);
         var invocation = new JsonObject
         {
+            ["hostProcessId"] = result.ProcessId,
+            ["engineTeardown"] = engineTeardown,
             ["host"] = host,
             ["requestPath"] = requestPath,
             ["responsePath"] = File.Exists(responsePath) ? responsePath : null,
@@ -110,7 +117,13 @@ public sealed class ApiHostRunner
         string code = error["code"]?.GetValue<string>() ?? "";
         string message = error["message"]?.GetValue<string>() ?? $"{kind.Name} request failed.";
         if (GpuReset(kind, code, message, details, driverEvents) is { } reset) throw reset;
-        throw code switch
+        throw MapHostError(kind, code, message, details);
+    }
+
+    /// <summary>A host error code as the CLI's error (code, recovery). Shared by whole requests and the items of an L2 batch.</summary>
+    internal static PixCliException MapHostError(HostKind kind, string code, string message, JsonObject details)
+    {
+        return code switch
         {
             "capture.needs_migration" => new PixCliException(ErrorCodes.CaptureNeedsMigration, message,
                 PixCliException.RecoveryAction("upgrade_capture", "Run `pix-cli capture.upgrade --capture <path> --out <new.wpix>`, then use the new file."), details),

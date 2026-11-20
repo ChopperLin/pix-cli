@@ -58,20 +58,63 @@ internal sealed class GpuMeshOperation : IOperation
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         var ev = DrawTarget.Resolve(context, run, out uint gid);
         GpuL2.LabelEventSource(context);
+        var draw = DrawParameters(context, run, ev);
         var data = GpuL2.Request(context, run, "mesh", new JsonObject
         {
             ["op"] = "gpu.mesh", ["globalId"] = gid, ["maxVertices"] = max, ["ignoreIncompatibilities"] = ignore,
             ["positionSemantic"] = context.Args.Get("position-semantic") ?? "",
             ["positionSemanticIndex"] = context.GetInt("position-semantic-index", 0, 0, 64),
+            ["draw"] = draw.DeepClone(),
         });
         return new JsonObject
         {
             ["event"] = ev,
+            ["draw"] = draw,
             ["input"] = data["input"]!.DeepClone(),
             ["vsOutput"] = data["vsOutput"]!.DeepClone(),
             ["session"] = data["session"]?.DeepClone(),
-            ["note"] = "Vertex buffer and index buffer ids are PIX engine resource ids; positions decode 32-bit float formats only (others are an explicit error).",
+            ["note"] = "Vertex buffer and index buffer ids are PIX engine resource ids; positions decode 32-bit float formats only (others are an explicit error). "
+                + "draw is the call's own parameters (PIX API ApiCallData): indices are read from StartIndexLocation and select vertex BaseVertexLocation + index; "
+                + "non-indexed positions start at StartVertexLocation. Indirect draws carry no parameters in the call (draw.state unknown).",
         };
+    }
+
+    private static readonly string[] DrawFields = { "IndexCountPerInstance", "VertexCountPerInstance", "InstanceCount", "StartIndexLocation", "BaseVertexLocation", "StartVertexLocation", "StartInstanceLocation" };
+
+    /// <summary>
+    /// U7: the draw call's own parameters from PIX's ApiCallData (official PIX API, no replay), so the
+    /// host applies StartIndexLocation / BaseVertexLocation / StartVertexLocation instead of reading
+    /// buffers from their start (DLSSRR-ON DrawIndexedInstanced 841: 420 indices from StartIndexLocation 1,980).
+    /// </summary>
+    internal static JsonObject DrawParameters(OperationContext context, GpuPixtool.Run run, JsonObject ev)
+    {
+        var detail = GpuApi.Request(context, run, "draw-call", new JsonObject
+        {
+            ["op"] = "gpu.queue-events", ["queueId"] = ev["queueId"]!.GetValue<uint>(), ["includeApiCallData"] = true,
+            ["indices"] = new JsonArray(ev["index"]!.GetValue<int>()),
+        })["events"]!.AsArray().Single()!;
+        if (detail["index"]!.GetValue<int>() != ev["index"]!.GetValue<int>() || detail["name"]?.GetValue<string>() != ev["name"]!.GetValue<string>())
+            throw new PixCliException(ErrorCodes.Internal, $"Event {ev["index"]} changed identity between host requests.");
+        string? xml = detail["apiCallData"]?.GetValue<string>();
+        var call = string.IsNullOrEmpty(xml) ? null : GpuEventOperation.ParseApiCall(xml);
+        string? function = call?["function"]?.GetValue<string>();
+        var o = new JsonObject { ["function"] = function, ["source"] = "pix-api ApiCallData of the event (official)" };
+        if (function is not ("DrawIndexedInstanced" or "DrawInstanced"))
+        {
+            o["state"] = "unknown";
+            o["reason"] = function == null ? "The event has no API call data." : $"{function} carries no direct draw parameters (indirect or not a draw).";
+            return o;
+        }
+        o["state"] = "present";
+        o["indexed"] = function == "DrawIndexedInstanced";
+        foreach (var p in call!["parameters"]!.AsArray())
+        {
+            string name = p!["name"]!.GetValue<string>();
+            if (!DrawFields.Contains(name)) continue;
+            string v = p["value"]?.GetValue<string>() ?? "";
+            o[char.ToLowerInvariant(name[0]) + name[1..]] = long.TryParse(v, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long n) ? n : v;
+        }
+        return o;
     }
 }
 
