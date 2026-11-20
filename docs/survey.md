@@ -525,4 +525,12 @@ The game capture was not used for these rows.
   --working-directory= --setenv= --timing`, `take-capture --frames= --open`. Launch + 1-frame
   capture of the fixture: ~3 s; two captures + `save-all-captures`: PIX names them
   `yyyy_MM_dd__HH_mm_s.wpix`, `….1.wpix`.
+- System Monitor (O1): `GetMetrics` returns machine strings (PIX version, OS, CPU, memory, machine
+  name, developer mode) and per-GPU strings (GPU, driver, dedicated/shared memory, max feature
+  level and shader model, ...). `GetCounterDescriptions`: 244 counters in 36 groups here (present
+  data, GPU memory per adapter, GPU utilization, process memory, power, CPU frequency/C-states).
+  `StartCounterCollection` fails with **0x8ABC0076**, exactly like `CollectTiming`: a second,
+  independent path with the same code, consistent with the missing performance-logging permission.
+  `PIX_GET_COUNTER_DATA_DESC` is a placeholder (`UINT foo`) and the C# API ships no result type for
+  `GetCounterData`.
 

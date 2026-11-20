@@ -74,3 +74,24 @@ public class AcquisitionFixtureTests
         Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
 }
+
+/// <summary>O1 on this machine: metrics and catalog are facts of the local device; sampling is reported, never faked.</summary>
+public class SystemMonitorTests
+{
+    [Fact]
+    public void MetricsAndCatalogAreReported()
+    {
+        if (ApiHostRunner.Locate() == null) return;
+        try { PixCli.Host.PixLocator.ResolveAdmitted(null); } catch (PixCliException) { return; }
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var (text, exit) = Program.Run(new[] { "system.monitor", "--workspace", ws, "--sample-ms", "200", "--limit", "500" });
+        Assert.True(exit == Program.ExitOk, text);
+        var d = JsonNode.Parse(text)!["data"]!;
+        var info = d["metrics"]!["info"]!.AsArray().ToDictionary(x => x!["name"]!.GetValue<string>(), x => x!["value"]!.GetValue<string>());
+        Assert.StartsWith("1.0.261028001", info["PIX Version"]);
+        Assert.True(d["metrics"]!["gpus"]!.AsArray().Count >= 1);
+        Assert.True(d["catalog"]!["counterTotal"]!.GetValue<int>() > 0);
+        Assert.Contains(d["catalog"]!["counters"]!["items"]!.AsArray(), c => c!["displayName"]!.GetValue<string>() == "Frames per second");
+        Assert.NotNull(d["sampling"]!["start"]);
+    }
+}

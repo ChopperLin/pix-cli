@@ -59,8 +59,8 @@ Each row has exactly one status:
 | G7 — editing and visualizers | 2 | 1 | 0 |
 | T — timing capture | 13 | 12 | 5 |
 | D — TDR/DRED dump | 1 | 1 | 0 |
-| O — other documents and live tools | 4 | 2 | 0 |
-| **Total** | **67** | **63** | **36** |
+| O — other documents and live tools | 4 | 2 | 1 |
+| **Total** | **67** | **63** | **37** |
 
 Verified rows close against the deterministic `fixtures/d3d12-fixture` captures on PIX 2610.28
 (re-captured with 2610.28; first closed on 2505.30, now retired). On the migrated game capture
@@ -189,7 +189,7 @@ GPU/driver (see survey).
 
 | ID | GUI surface | Fact | Source | Candidate entry | Depends on | Status |
 |---|---|---|---|---|---|---|
-| O1 | System Monitor | Live counter streams | API | `IPixConnectionDocument::StartCounterCollection`, `GetCounterDescriptions`, `GetCounterData` | X1 | pending |
+| O1 | System Monitor | Live counter streams | API | `IPixConnectionDocument::GetMetrics`, `GetCounterDescriptions` (`IPixSystemMonitorCounter/Group`), `StartCounterCollection` / `GetCounterData` (placeholder desc in 2610.28) | X1 | verified, partial (`system.monitor`: device metrics (OS, CPU, memory, per-GPU driver, VRAM, feature level, shader model) and the counter catalog — 244 counters in 36 groups on this machine; sampling: `StartCounterCollection` returns 0x8ABC0076, the same HRESULT as `CollectTiming`, so sampled values wait on the performance-logging permission like G5.1) |
 | O2 | Vendor GPU trace capture | Vendor trace timeline/metrics | L2 | `GpuTraceCapture*ViewModel` | P2 | pending |
 | O3 | Instruction trace / TTD | CPU instruction traces | — | — | — | not a target |
 | O4 | Remote / Xbox | Remote targets and Xbox-only views | — | — | — | not a target |

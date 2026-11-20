@@ -49,6 +49,118 @@ internal static class Connection
     }
 }
 
+/// <summary>
+/// O1: PIX's System Monitor surface on the local machine: device metrics (IPixGetMetricsResults:
+/// machine and per-GPU info strings) and the System Monitor counter catalog
+/// (GetCounterDescriptions: counters with id, group, names, units, range, process type; groups).
+/// Sampled values: StartCounterCollection / GetCounterData / StopCounterCollection are attempted
+/// once and PIX's answer is reported as is (2610.28 declares PIX_GET_COUNTER_DATA_DESC as a
+/// placeholder struct and ships no result interface for it).
+/// </summary>
+internal static class SystemMonitor
+{
+    public static unsafe JsonObject Run(JsonObject request)
+    {
+        int sampleMs = request["sampleMs"]?.GetValue<int>() ?? 1000;
+        var factory = PixApiExtensions.PixCreateFactory<IPixFactory>();
+        var desc = Microsoft.PIX.Extension.DeviceConnection.PIX_CONNECTION_DESC.CreateLocal(default);
+        var conn = PixApiExtensions.OpenConnectionDocument<IPixConnectionDocument>(factory, desc, new ConnectionSink(), null);
+        conn.Connect(null!);
+        try
+        {
+            var result = new JsonObject();
+            result["metrics"] = Section(() =>
+            {
+                var m = PixApiExtensionsDeviceConnection.GetMetrics<IPixGetMetricsResults>(conn);
+                var info = new JsonArray();
+                for (ulong i = 0; i < m.GetNumInfoStrings(); i++)
+                {
+                    PIX_STRING_PAIR pair;
+                    m.GetInfoString(i, &pair);
+                    info.Add(new JsonObject { ["name"] = pair.Name.ToString(), ["value"] = pair.Value.ToString() });
+                }
+                var gpus = new JsonArray();
+                for (ulong g = 0; g < m.GetNumGpus(); g++)
+                {
+                    var gi = new JsonArray();
+                    for (ulong i = 0; i < m.GetNumGpuInfoStrings(g); i++)
+                    {
+                        PIX_STRING_PAIR pair;
+                        m.GetGpuInfoString(g, i, &pair);
+                        gi.Add(new JsonObject { ["name"] = pair.Name.ToString(), ["value"] = pair.Value.ToString() });
+                    }
+                    gpus.Add(new JsonObject { ["index"] = g, ["info"] = gi });
+                }
+                return new JsonObject { ["info"] = info, ["gpus"] = gpus };
+            });
+            result["counterCatalog"] = Section(() =>
+            {
+                var d = PixApiExtensionsDeviceConnection.GetCounterDescriptions<IPixGetCounterDescriptionsResults>(conn);
+                var counters = new JsonArray();
+                Guid ci = typeof(IPixSystemMonitorCounter).GUID, gi = typeof(IPixSystemMonitorCounterGroup).GUID;
+                for (ulong i = 0; i < d.GetNumCounters(); i++)
+                {
+                    d.GetCounterDescription(i, in ci, out object o);
+                    var c = (IPixSystemMonitorCounter)o;
+                    counters.Add(new JsonObject
+                    {
+                        ["id"] = c.GetCounterId(), ["groupId"] = c.GetCounterGroupId(),
+                        ["displayName"] = c.GetDisplayName().ToString(), ["internalName"] = c.GetInternalName().ToString(),
+                        ["description"] = c.GetDescription().ToString(), ["units"] = c.GetUnits().ToString(),
+                        ["displayFormat"] = c.GetDisplayFormat().ToString(), ["designation"] = c.GetDesignation().ToString(),
+                        ["definedMin"] = c.GetDefinedMin(), ["definedMax"] = c.GetDefinedMax(),
+                        ["isDefault"] = (bool)c.GetIsDefault(), ["isDynamic"] = (bool)c.GetIsDynamic(), ["isVisible"] = (bool)c.GetIsVisible(), ["isInternal"] = (bool)c.GetIsInternal(),
+                        ["processType"] = c.GetProcessType().ToString(),
+                    });
+                }
+                var groups = new JsonArray();
+                for (ulong i = 0; i < d.GetNumCounterGroups(); i++)
+                {
+                    d.GetCounterGroupDescription(i, in gi, out object o);
+                    var g = (IPixSystemMonitorCounterGroup)o;
+                    groups.Add(new JsonObject { ["id"] = g.GetCounterGroupId(), ["parentId"] = g.GetParentGroupId(), ["name"] = g.GetName().ToString(), ["description"] = g.GetDescription().ToString() });
+                }
+                return new JsonObject { ["counters"] = counters, ["groups"] = groups };
+            });
+            result["sampling"] = Section(() =>
+            {
+                var o = new JsonObject();
+                try { conn.StartCounterCollection(); o["start"] = "ok"; }
+                catch (System.Runtime.InteropServices.COMException ex) { o["start"] = $"0x{ex.HResult:X8}"; return o; }
+                Thread.Sleep(sampleMs);
+                try
+                {
+                    var dd = new PIX_GET_COUNTER_DATA_DESC();
+                    Guid unk = new("00000000-0000-0000-C000-000000000046");
+                    conn.GetCounterData(&dd, &unk, out object data);
+                    o["getCounterData"] = data == null ? "null" : "object (no result interface in the 2610.28 API)";
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or NotImplementedException)
+                {
+                    o["getCounterData"] = $"{ex.GetType().Name} 0x{ex.HResult:X8}";
+                }
+                try { conn.StopCounterCollection(); o["stop"] = "ok"; }
+                catch (System.Runtime.InteropServices.COMException ex) { o["stop"] = $"0x{ex.HResult:X8}"; }
+                return o;
+            });
+            return result;
+        }
+        finally
+        {
+            try { conn.Disconnect(); } catch (System.Runtime.InteropServices.COMException) { }
+        }
+    }
+
+    private static JsonNode? Section(Func<JsonNode?> f)
+    {
+        try { return f(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new JsonObject { ["error"] = ex.GetType().Name + ": " + ex.Message, ["hresult"] = $"0x{ex.HResult:X8}" };
+        }
+    }
+}
+
 /// <summary>Connection notifications are not needed for a process list; all callbacks are ignored.</summary>
 [System.Runtime.InteropServices.ComVisible(true)]
 internal sealed unsafe class ConnectionSink : IPixConnectionNotifications

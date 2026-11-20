@@ -20,6 +20,7 @@ internal static class Requests
         string op = request["op"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.op is required.");
         // Capture-free requests (connection to the local machine): no document is opened.
         if (op == "connection.processes") return Connection.Processes();
+        if (op == "connection.system-monitor") return SystemMonitor.Run(request);
         string capture = request["capture"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.capture is required.");
         if (!Path.IsPathFullyQualified(capture))
             throw new HostException("host.usage", "request.capture must be an absolute path (pixapi treats relative paths as missing).");
