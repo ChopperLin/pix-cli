@@ -23,6 +23,7 @@ internal static class Requests
         if (op == "connection.system-monitor") return SystemMonitor.Run(request);
         if (op == "connection.d3d-settings") return DeviceSettings.D3DSettings();
         if (op == "connection.power-states") return DeviceSettings.ConnectionPowerStates();
+        if (op == "connection.launch-capture") return LaunchCapture.Run(request);
         string capture = request["capture"]?.GetValue<string>() ?? throw new HostException("host.usage", "request.capture is required.");
         if (!Path.IsPathFullyQualified(capture))
             throw new HostException("host.usage", "request.capture must be an absolute path (pixapi treats relative paths as missing).");

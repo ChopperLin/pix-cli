@@ -74,6 +74,10 @@ public static class ErrorCodes
     public const string DxDmpUnparseableOutput = "dxdmp.unparseable_output";
     public const string DumpWaveNotFound = "dump.wave_not_found";
     public const string BatchNotRun = "batch.not_run";
+    public const string AcquireTargetExited = "acquire.target_exited";
+    public const string AcquireTargetNotCapturable = "acquire.target_not_capturable";
+    public const string AcquireCaptureFailed = "acquire.capture_failed";
+    public const string AcquireKeyNotPressed = "acquire.key_not_pressed";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

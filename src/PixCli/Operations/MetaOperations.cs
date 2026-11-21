@@ -34,6 +34,7 @@ public static class OperationCatalog
         new GpuShaderOutputOperation(),
         new AcquireProcessesOperation(),
         new AcquireGpuCaptureOperation(),
+        new AcquireLaunchCaptureOperation(),
         new SystemMonitorOperation(),
         new GpuShaderOperation(),
         new GpuResourcesOperation(),
