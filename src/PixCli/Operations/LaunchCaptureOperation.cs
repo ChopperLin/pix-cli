@@ -16,7 +16,7 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
 {
     public OperationSpec Spec { get; } = new(
         "acquire.launch-capture",
-        "Launch an executable under PIX GPU capture and wait until PIX reports it capturable. Timed mode: after --delay-seconds (for a game: loading) take --captures captures --interval-seconds apart. Key mode (--capture-key F1..F12): the person at the target presses the key at the moment to capture; pix-cli collects what PIX delivers. Then the target is terminated. Writes each capture (and PIX's screenshot) to --out or --out-dir. Effectful: runs the target, writes new files only.",
+        "Launch an executable under PIX GPU capture and wait until PIX reports it capturable. Timed mode: after --delay-seconds (for a game: loading) take --captures captures --interval-seconds apart. Key mode (--capture-key F1..F12): the person at the target presses the key at the moment to capture; pix-cli collects what PIX delivers. Trigger-file mode (--trigger-file): whoever drives the target creates the file at the moment to capture. Then the target is terminated. Writes each capture (and PIX's screenshot) to --out or --out-dir. Effectful: runs the target, writes new files only.",
         "atom", "launchesProcesses+writesFiles", GpuApi.Source,
         new[]
         {
@@ -28,7 +28,8 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
             new ParameterSpec("interval-seconds", "int", false, "Seconds between captures (0..600).", "0"),
             new ParameterSpec("ready-timeout-seconds", "int", false, "Bound for the target to become capturable (a D3D12 device exists) after launch (5..1800).", "180"),
             new ParameterSpec("capture-key", "string", false, "Key mode: F1..F12. The person at the target presses it (PIX's capture hotkey); --delay-seconds / --interval-seconds do not apply."),
-            new ParameterSpec("key-wait-seconds", "int", false, "Key mode: bound for all --captures to arrive (10..7200).", "900"),
+            new ParameterSpec("trigger-file", "path", false, "Trigger-file mode: whoever drives the target (an Agent sending input, a script) creates this file at the moment to capture; each appearance takes one capture and the file is deleted. Must not exist at start. --delay-seconds / --interval-seconds do not apply."),
+            new ParameterSpec("key-wait-seconds", "int", false, "Key and trigger-file modes: bound for all --captures to arrive (10..7200).", "900"),
             new ParameterSpec("frames", "int", false, "Frames per capture (1..10).", "1"),
             new ParameterSpec("captures", "int", false, "Number of captures (1..8).", "1"),
             new ParameterSpec("out", "path", false, "New .wpix (one capture). Must not exist."),
@@ -53,6 +54,12 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
         if (key != null && (context.Args.Get("delay-seconds") != null || context.Args.Get("interval-seconds") != null))
             throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture-key (key mode) takes no --delay-seconds / --interval-seconds.");
         int keyWait = context.GetInt("key-wait-seconds", 900, 10, 7200);
+        string? trigger = context.Args.Get("trigger-file") is { } tf ? Path.GetFullPath(tf) : null;
+        if (trigger != null && key != null) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "Pass at most one of --capture-key and --trigger-file.");
+        if (trigger != null && (context.Args.Get("delay-seconds") != null || context.Args.Get("interval-seconds") != null))
+            throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--trigger-file takes no --delay-seconds / --interval-seconds.");
+        if (trigger != null && File.Exists(trigger)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--trigger-file already exists (it would trigger at once): {trigger}");
+        if (trigger != null && !Directory.Exists(Path.GetDirectoryName(trigger))) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"Directory of --trigger-file does not exist: {Path.GetDirectoryName(trigger)}");
         string? outArg = context.Args.Get("out"), outDirArg = context.Args.Get("out-dir");
         if (count == 1 && (outArg == null || outDirArg != null)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "One capture writes --out (and not --out-dir).");
         if (count > 1 && (outDirArg == null || outArg != null)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "Several captures write --out-dir (and not --out).");
@@ -68,7 +75,7 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
             if (eq <= 0) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--setenv entries are NAME=VALUE, got '{e}'.");
             env.Add(new JsonObject { ["name"] = e[..eq], ["value"] = e[(eq + 1)..] });
         }
-        int defaultTimeout = key != null ? ready + keyWait + 120 * count + 60 : ready + delay + interval * (count - 1) + 300 * count + 60;
+        int defaultTimeout = key != null || trigger != null ? ready + keyWait + 120 * count + 60 : ready + delay + interval * (count - 1) + 300 * count + 60;
         var timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", Math.Min(defaultTimeout, 7200), 30, 7200));
 
         string runDir = context.Workspace.CreateRunDirectory(Spec.Name);
@@ -89,6 +96,7 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
             ["intervalMs"] = interval * 1000,
             ["stageDirectory"] = stage,
             ["captureKey"] = key,
+            ["triggerFile"] = trigger,
             ["keyWaitMs"] = keyWait * 1000,
         };
         ApiHostRunner.Result result;
@@ -142,8 +150,9 @@ internal sealed class AcquireLaunchCaptureOperation : IOperation
             ["captureKey"] = key,
             ["target"] = data["target"]!.DeepClone(),
             ["framesPerCapture"] = frames,
-            ["delaySeconds"] = key == null ? delay : null,
-            ["intervalSeconds"] = key == null ? interval : null,
+            ["triggerFile"] = trigger,
+            ["delaySeconds"] = key == null && trigger == null ? delay : null,
+            ["intervalSeconds"] = key == null && trigger == null ? interval : null,
             ["captures"] = written,
             ["targetTeardown"] = data["targetTeardown"]!.DeepClone(),
             ["statuses"] = data["statuses"]!.DeepClone(),

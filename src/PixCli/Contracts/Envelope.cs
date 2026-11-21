@@ -78,6 +78,7 @@ public static class ErrorCodes
     public const string AcquireTargetNotCapturable = "acquire.target_not_capturable";
     public const string AcquireCaptureFailed = "acquire.capture_failed";
     public const string AcquireKeyNotPressed = "acquire.key_not_pressed";
+    public const string AcquireNotTriggered = "acquire.not_triggered";
 }
 
 /// <summary>A failure with a stable code and a bounded, structured recovery hint.</summary>

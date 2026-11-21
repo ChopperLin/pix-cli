@@ -2178,3 +2178,21 @@ in local notes, not in Git):
 - Key mode, 20-minute bound: no capture arrived. It is not known whether F11 was pressed in the game window.
 - No option was known that loads a level directly; until one is, gameplay frames need key mode or a
   longer timed delay with someone playing.
+
+**Follow-up (same day): trigger-file mode, the spinner, and a game-scene capture.**
+- `--trigger-file <path>`: after the target is capturable, every appearance of the file takes one
+  `TakeGpuCapture` and the file is deleted (`acquire.not_triggered` after `--key-wait-seconds` or when
+  the target exits). This lets whoever drives the target (an Agent sending input, a script, a person
+  saying "now") choose the frame without a hotkey. Fixture test `TriggerFileTakesOneCapturePerAppearance`.
+- Key mode on the game never produced a capture, and two key / trigger runs hung on a black screen with
+  a spinner. Cause, from the game's OutputDebugString (captured with a DBWIN_BUFFER listener): a retry
+  loop of the game's own under the launch configuration used; the spinner is its indicator. Not PIX.
+  A different configuration gets past it. The setting of capture options before launch was suspected
+  and is now done only in key mode; it was not the cause.
+- The standalone game could not load a level in this workspace, so a scene was captured from the game's
+  editor under `acquire.launch-capture --trigger-file`: the user opened a map, the viewport rendered it,
+  the trigger produced one capture: 1,619,440,045 bytes, take 5.6 s, not truncated, 42,516 events on the
+  graphics queue, 1,049 on an async compute queue, 6,126 work items; the editor exited on teardown, no
+  driver errors. Screen checks used `PrintWindow` (PW_RENDERFULLCONTENT) with a DPI-aware process: plain
+  `CopyFromScreen` without DPI awareness saw only the top-left 2560x1440 of the 3840x2160 desktop at
+  150 % scaling.

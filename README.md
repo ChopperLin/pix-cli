@@ -24,7 +24,7 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `capture.upgrade` | pixtool | migrate an older GPU capture into a new file (`--out`); never modifies the input |
 | `acquire.processes` | PIX API | processes as PIX sees them: pid, exe, architecture, PIX's unsupported reason |
 | `acquire.gpu-capture` | pixtool | launch an exe (or attach) and take GPU captures to --out / --out-dir (effectful) |
-| `acquire.launch-capture` | PIX API | launch an exe (e.g. a game), wait until it is capturable, then capture after `--delay-seconds` or when someone presses `--capture-key F11`; terminates the target (effectful) |
+| `acquire.launch-capture` | PIX API | launch an exe (e.g. a game), wait until it is capturable, then capture after `--delay-seconds` when someone presses `--capture-key F11`, or each time `--trigger-file` appears; terminates the target (effectful) |
 | `system.monitor` | PIX API | System Monitor on this machine: device metrics, counter catalog, sampling attempt (reported verbatim) |
 | `gpu.info` | PIX API | capture metadata without replay: format, writing PIX version, device, driver, application, queues |
 | `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` (or use `gpu.counter-values`) |

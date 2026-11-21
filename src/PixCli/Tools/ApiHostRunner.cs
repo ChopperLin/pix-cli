@@ -190,6 +190,8 @@ public sealed class ApiHostRunner
             "acquire.target_not_capturable" => new PixCliException(ErrorCodes.AcquireTargetNotCapturable, message,
                 PixCliException.RecoveryAction("retry_with_timeout", "The target created no D3D12 device in time (or uses another API). Retry with a larger --ready-timeout-seconds, or check that the build renders with D3D12."), details),
             "acquire.capture_failed" => new PixCliException(ErrorCodes.AcquireCaptureFailed, message, null, details),
+            "acquire.not_triggered" => new PixCliException(ErrorCodes.AcquireNotTriggered, message,
+                PixCliException.RecoveryAction("create_trigger_file", "Create --trigger-file once the target shows the frame to capture; retry with a larger --key-wait-seconds."), details),
             "acquire.key_not_pressed" => new PixCliException(ErrorCodes.AcquireKeyNotPressed, message,
                 PixCliException.RecoveryAction("press_capture_key", "Key mode needs the person at the target to press --capture-key while the game window has focus; retry with a larger --key-wait-seconds, or use timed mode (--delay-seconds)."), details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),

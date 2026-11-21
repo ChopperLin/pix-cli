@@ -33,6 +33,7 @@ internal static class LaunchCapture
         string stage = request["stageDirectory"]!.GetValue<string>();
         string? captureKey = request["captureKey"]?.GetValue<string>();
         int keyWaitMs = request["keyWaitMs"]?.GetValue<int>() ?? 600_000;
+        string? triggerFile = request["triggerFile"]?.GetValue<string>();
         Directory.CreateDirectory(stage);
 
         var clock = Stopwatch.StartNew();
@@ -44,18 +45,38 @@ internal static class LaunchCapture
             ["timeline"] = timeline.DeepClone(), ["statuses"] = sink.Statuses(), ["written"] = written.DeepClone(), ["exitCode"] = pid == 0 ? null : ExitCode(pid),
         };
 
+        IPixConnectionDocument? connRef = null;
+        uint pidRef = 0;
+        JsonArray? writtenRef = null;
+        JsonObject Take(int i)
+        {
+            var cs = Stopwatch.StartNew();
+            var cap = PixApiExtensionsDeviceConnection.TakeGpuCaptureResult(connRef!, pidRef, null);
+            string pixFile = cap?.GetFilename().ToString() ?? "";
+            if (cap == null || pixFile.Length == 0 || !File.Exists(pixFile))
+                throw new HostException("acquire.capture_failed", $"TakeGpuCapture returned no capture file for capture {i + 1} of {captures} ('{pixFile}').", Evidence(writtenRef!, pidRef));
+            PIX_SCREENSHOT_PNG_DATA png;
+            cap.GetScreenshotPngData(&png);
+            byte[]? shot = png.Data != null && png.Size > 0 ? new ReadOnlySpan<byte>(png.Data, (int)png.Size).ToArray() : null;
+            return Stage(stage, i, pixFile, cap.GetFlags(), shot, clock.ElapsedMilliseconds, cs.ElapsedMilliseconds);
+        }
+
         var factory = PixApiExtensions.PixCreateFactory<IPixFactory>();
         var desc = Microsoft.PIX.Extension.DeviceConnection.PIX_CONNECTION_DESC.CreateLocal(default);
         var conn = PixApiExtensions.OpenConnectionDocument<IPixConnectionDocument>(factory, desc, sink, null);
+        connRef = conn;
         conn.Connect(null!);
         Step("connected");
         uint pid = 0;
-        var result = new JsonObject { ["mode"] = captureKey == null ? "timed" : "key" };
+        var result = new JsonObject { ["mode"] = captureKey != null ? "key" : triggerFile != null ? "trigger-file" : "timed" };
         var written = new JsonArray();
+        writtenRef = written;
         try
         {
-            // Options before launch too (no target pid yet): the capture key may be read when the target starts.
-            PixApiExtensionsDeviceConnection.SetGpuCaptureOptions(conn, new PIX_GPU_CAPTURE_OPTIONS
+            // Key mode only: options before launch too (no target pid yet), the capture key may be read when the
+            // target starts. Not in the other modes: with this call the game hung on a black loading screen twice
+            // (trigger-file and key mode), without it the timed capture reached the title screen.
+            if (captureKey != null) PixApiExtensionsDeviceConnection.SetGpuCaptureOptions(conn, new PIX_GPU_CAPTURE_OPTIONS
             {
                 Delimiter = PIX_GPU_CAPTURE_DELIMITER.PIX_GPU_CAPTURE_DELIMITER_PRESENT,
                 FrameCount = frames,
@@ -74,6 +95,7 @@ internal static class LaunchCapture
             launch.LaunchInfo.Win32.EnvironmentVariables = env;
             var launched = PixApiExtensionsDeviceConnection.LaunchProcess<IPixLaunchProcessResults>(conn, ref launch);
             pid = launched.GetProcessId();
+            pidRef = pid;
             result["target"] = new JsonObject
             {
                 ["pid"] = pid,
@@ -132,6 +154,31 @@ internal static class LaunchCapture
                     throw new HostException("acquire.key_not_pressed",
                         $"{written.Count} of {captures} capture(s) arrived before " + (Exited(pid) ? "the target exited." : $"the {keyWaitMs / 1000} s bound."), Evidence(written, pid));
             }
+            else if (triggerFile != null)
+            {
+                // Trigger-file mode: whoever drives the target (an Agent sending input, a script) creates the file
+                // at the moment to capture; each appearance takes one capture and the file is deleted. Bounded
+                // by keyWaitMs; the target may exit.
+                Step("waiting for trigger file", new JsonObject { ["path"] = triggerFile, ["boundMs"] = keyWaitMs });
+                var tw = Stopwatch.StartNew();
+                while (written.Count < captures)
+                {
+                    if (File.Exists(triggerFile))
+                    {
+                        try { File.Delete(triggerFile); } catch (IOException) { }
+                        Step("trigger", new JsonObject { ["index"] = written.Count });
+                        written.Add(Take(written.Count));
+                        Step("captured", new JsonObject { ["index"] = written.Count - 1, ["bytes"] = written[^1]!["bytes"]!.DeepClone() });
+                        continue;
+                    }
+                    if (Exited(pid)) { Step("target exited while waiting for the trigger file"); break; }
+                    if (tw.ElapsedMilliseconds > keyWaitMs) { Step("trigger wait bound reached"); break; }
+                    Thread.Sleep(100);
+                }
+                if (written.Count < captures)
+                    throw new HostException("acquire.not_triggered",
+                        $"{written.Count} of {captures} capture(s) were triggered before " + (Exited(pid) ? "the target exited." : $"the {keyWaitMs / 1000} s bound."), Evidence(written, pid));
+            }
             else
             {
                 for (int i = 0; i < captures; i++)
@@ -148,17 +195,8 @@ internal static class LaunchCapture
                             Thread.Sleep(Math.Min(200, Math.Max(1, wait - (int)w.ElapsedMilliseconds)));
                         }
                     }
-                    var cs = Stopwatch.StartNew();
                     Step("take capture", new JsonObject { ["index"] = i });
-                    var cap = PixApiExtensionsDeviceConnection.TakeGpuCaptureResult(conn, pid, null);
-                    string pixFile = cap?.GetFilename().ToString() ?? "";
-                    if (cap == null || pixFile.Length == 0 || !File.Exists(pixFile))
-                        throw new HostException("acquire.capture_failed", $"TakeGpuCapture returned no capture file for capture {i + 1} of {captures} ('{pixFile}').", Evidence(written, pid));
-                    PIX_SCREENSHOT_PNG_DATA png;
-                    cap.GetScreenshotPngData(&png);
-                    byte[]? shot = png.Data != null && png.Size > 0 ? new ReadOnlySpan<byte>(png.Data, (int)png.Size).ToArray() : null;
-                    var flags = cap.GetFlags();
-                    written.Add(Stage(stage, i, pixFile, flags, shot, clock.ElapsedMilliseconds, cs.ElapsedMilliseconds));
+                    written.Add(Take(i));
                     Step("captured", new JsonObject { ["index"] = i, ["bytes"] = written[i]!["bytes"]!.DeepClone() });
                 }
             }
