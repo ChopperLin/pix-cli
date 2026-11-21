@@ -2130,3 +2130,51 @@ stays "verified, partial"; sampled counters are available from timing captures (
 - **U9** light buffers re-read with `gpu.resource-batch` (ON GID 2849 obj 1534, OFF GID 2732 obj 185, ~32 s each):
   bytes identical to batch U's reads (SHA-256 098fbea8…, bcc8ae56…). Both reads now have `.buffer.json` sidecars.
   `gpu.buffer-compare --format float4` verified both identities: 1,098 elements, 297 differ.
+
+### X2 for real games: `acquire.launch-capture` (batch X, 2026-11-21)
+
+pixtool `launch` + `take-capture` captures as soon as the target presents, so on a game it records the
+loading screen, and pixtool has no delay or wait option (`--help launch`, `take-capture`,
+`set-gpu-capture-parameters`). The PIX API connection document has the pieces (2610.28 headers;
+signatures read from PixApiCsExt with ilspycmd into `.local/decomp/PixApiCsExt-2610`, not committed):
+`LaunchProcess` (`PIX_APPLICATION_LAUNCH_FLAG_UNDER_GPU_CAPTURE`) → `IPixLaunchProcessResults` (pid);
+`SetGpuCaptureOptions` (delimiter, frame count, capture key F1–F12, target pid); `TakeGpuCapture` →
+`IPixGpuCaptureResult` (file name, PNG screenshot, POSSIBLY_TRUNCATED flag);
+`NotifyGpuCaptureTargetProcessesStatus` (per process: NOT_USING_D3D12 / WRONG_ARCHITECTURE / TERMINATED /
+NONE); `NewGpuCaptureFromTarget` (a capture triggered at the target, e.g. by the hotkey);
+`DetachFromAllProcesses(terminate)`.
+
+pix-api-host request `connection.launch-capture` (CLI `acquire.launch-capture`, under the analysis lock):
+connect, set the options (before launch and again with the pid), launch, wait for status NONE (bounded,
+fails `acquire.target_not_capturable` / `acquire.target_exited`), then either:
+- **timed mode**: `--delay-seconds`, then `--captures` TakeGpuCapture calls `--interval-seconds` apart;
+- **key mode**: `--capture-key F11`: the person at the target presses the key; the sink collects
+  `NewGpuCaptureFromTarget` until `--captures` arrived (`acquire.key_not_pressed` after
+  `--key-wait-seconds` or when the target exits).
+
+Each capture: PIX writes it to `%TEMP%\yyyy_MM_dd__HH_mm_s.wpix`; the host copies it into the run directory
+and deletes PIX's copy when the lengths match (a game capture is tens of MB to GBs), writes the screenshot,
+and the CLI moves both to `--out` / `--out-dir`. Finally the host detaches with terminate and waits up to
+15 s for the target's exit (then kills its tree): `targetTeardown`. Notifications repeat every known process
+(a game run: 532 entries, mostly short-lived "NGX Updater" children); `statuses` keeps only changes.
+
+**Fixture** (`d3d12-fixture.exe`): capturable 0.2 s after launch; timed mode with 2 captures 3 s / 2 s apart
+and key mode (F11 sent with `keybd_event` after `AttachThreadInput` + `SetForegroundWindow`; a plain
+`SetForegroundWindow` from a background process does not take focus) both work. These captures have 35
+events: the pixtool oracle's 34 plus the queue's `Wait` (Global ID 2) at index 1, because a later frame waits
+on the previous frame's fence; every later Global ID is shifted by one. A key press ~1.5 s after the window
+appeared produced no capture; at ~5–6 s it did (3 / 3). Tests `LaunchCaptureFixtureTests` (timed delay and
+interval, PIX copy removed, target gone, key mode, argument errors).
+
+**A commercial game, internal development build** (identity, launch options and engine details are kept
+in local notes, not in Git):
+- Default launch: D3D11 (`d3d11.dll` loaded); PIX status stayed NOT_USING_D3D12 for 300 s.
+- D3D12 requested, but the game stopped at a modal dialog of its own before creating a device: still
+  NOT_USING_D3D12 for 300 s. Both cases end as `acquire.target_not_capturable` after the ready bound.
+- D3D12 with the dialog avoided: `d3d12.dll` and `D3D12Core.dll` loaded; capturable 12.4 s after launch;
+  timed capture after 90 s = title screen, 81,402,990 bytes, 276 events on the graphics queue, 305 on
+  the CPU Timeline, take 1.4 s; target exited on teardown. A Windows Firewall prompt appears on first
+  launch (left to the user).
+- Key mode, 20-minute bound: no capture arrived. It is not known whether F11 was pressed in the game window.
+- No option was known that loads a level directly; until one is, gameplay frames need key mode or a
+  longer timed delay with someone playing.

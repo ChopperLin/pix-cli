@@ -185,6 +185,13 @@ public sealed class ApiHostRunner
                 PixCliException.RecoveryAction("pick_dispatch_rays", "Pick a DispatchRays event (gpu.events --name-contains DispatchRays)."), details),
             "resource.ambiguous" => new PixCliException(ErrorCodes.ResourceAmbiguous, message,
                 PixCliException.RecoveryAction("pass_api_object_id", "Pass --api-object-id of one of the listed acceleration structures."), details),
+            "acquire.target_exited" => new PixCliException(ErrorCodes.AcquireTargetExited, message,
+                PixCliException.RecoveryAction("check_target", "The target exited on its own: check its working directory, command line and log; see details.hostError.details.exitCode."), details),
+            "acquire.target_not_capturable" => new PixCliException(ErrorCodes.AcquireTargetNotCapturable, message,
+                PixCliException.RecoveryAction("retry_with_timeout", "The target created no D3D12 device in time (or uses another API). Retry with a larger --ready-timeout-seconds, or check that the build renders with D3D12."), details),
+            "acquire.capture_failed" => new PixCliException(ErrorCodes.AcquireCaptureFailed, message, null, details),
+            "acquire.key_not_pressed" => new PixCliException(ErrorCodes.AcquireKeyNotPressed, message,
+                PixCliException.RecoveryAction("press_capture_key", "Key mode needs the person at the target to press --capture-key while the game window has focus; retry with a larger --key-wait-seconds, or use timed mode (--delay-seconds)."), details),
             _ => new PixCliException(ErrorCodes.ApiHostFailed, $"{kind.Name} request failed ({code}): {message}", null, details),
         };
     }
