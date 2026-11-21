@@ -62,7 +62,9 @@ public static class TexelDecoder
         return null;
     }
 
-    public static int? BytesPerTexel(string format) => Find(format, out _)?.Bytes;
+    /// <summary>Bytes per texel: this decoder's own layouts first, then every uncompressed format <see cref="TextureImage"/> decodes.</summary>
+    public static int? BytesPerTexel(string format) => Find(format, out _)?.Bytes
+        ?? (BcDecoder.IsBlockCompressed(format) ? null : TextureImage.BytesPerTexel(format));
 
     public static JsonObject Decode(ReadOnlySpan<byte> data, string format, int rowPitch, int x, int y)
     {
@@ -70,7 +72,7 @@ public static class TexelDecoder
             return DecodeBlockTexel(data, format, rowPitch, x, y);
         var layout = Find(format, out string key);
         if (layout == null)
-            return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "decode.unsupported_format", ["format"] = format };
+            return DecodeGeneral(data, format, rowPitch, x, y);
         int offset = y * rowPitch + x * layout.Bytes;
         if (offset < 0 || offset + layout.Bytes > data.Length)
             return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "pixel.out_of_range" };
@@ -82,6 +84,36 @@ public static class TexelDecoder
             ["layout"] = key,
             ["channels"] = new JsonArray(layout.Channels.Select(c => (JsonNode)JsonValue.Create(c)!).ToArray()),
             ["value"] = layout.Decode(texel.ToArray()),
+            ["rawHex"] = Convert.ToHexString(texel),
+        };
+    }
+
+    /// <summary>
+    /// Formats outside this decoder's own layouts (R11G11B10_FLOAT, R9G9B9E5_SHAREDEXP, R10G10B10A2_UINT,
+    /// 16/32-bit SNORM/SINT/UINT, packed 16-bit, depth-stencil, ...) through <see cref="TextureImage"/>'s
+    /// full decoder in the stored domain: UNORM/SNORM as integer codes, floats as values.
+    /// </summary>
+    private static JsonObject DecodeGeneral(ReadOnlySpan<byte> data, string format, int rowPitch, int x, int y)
+    {
+        if (TextureImage.BytesPerTexel(format) is not { } bpt)
+            return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "decode.unsupported_format", ["format"] = format };
+        long offset = (long)y * rowPitch + (long)x * bpt;
+        if (offset < 0 || offset + bpt > data.Length)
+            return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = "pixel.out_of_range" };
+        var texel = data.Slice((int)offset, bpt);
+        TextureImage img;
+        try { img = TextureImage.Decode(texel, format, 1, 1, bpt, normalize: false); }
+        catch (TextureDecodeException ex) { return new JsonObject { ["x"] = x, ["y"] = y, ["error"] = ex.Code, ["format"] = format }; }
+        bool integral = img.Channels.All(c => c.Kind is ChannelKind.Unorm or ChannelKind.Snorm or ChannelKind.Uint or ChannelKind.Sint);
+        return new JsonObject
+        {
+            ["x"] = x,
+            ["y"] = y,
+            ["layout"] = img.Layout,
+            ["channels"] = new JsonArray(img.Channels.Select(c => (JsonNode)JsonValue.Create(c.Name)!).ToArray()),
+            ["value"] = integral
+                ? new JsonArray(img.Values.Select(v => (JsonNode)JsonValue.Create((long)v)!).ToArray())
+                : Floats(img.Values),
             ["rawHex"] = Convert.ToHexString(texel),
         };
     }

@@ -156,3 +156,60 @@ public class TexelDecoderBcTests
         finally { File.Delete(path); }
     }
 }
+
+/// <summary>Formats outside TexelDecoder's own layouts decode through TextureImage (pixel history, gpu.resource --pixel).</summary>
+public class TexelDecoderGeneralTests
+{
+    [Fact]
+    public void R11G11B10FloatDecodes()
+    {
+        // r = 1.0 (e 15), g = 2.0 (e 16), b = 0.5 (e 14): 0x702003C0 little-endian.
+        var r = TexelDecoder.Decode(Convert.FromHexString("C0032070"), "DXGI_FORMAT_R11G11B10_FLOAT", 4, 0, 0);
+        Assert.Null(r["error"]);
+        Assert.Equal(new[] { "r", "g", "b" }, r["channels"]!.AsArray().Select(c => c!.GetValue<string>()).ToArray());
+        Assert.Equal(new[] { 1.0, 2.0, 0.5 }, r["value"]!.AsArray().Select(v => v!.GetValue<double>()).ToArray());
+        Assert.Equal(4, TexelDecoder.BytesPerTexel("DXGI_FORMAT_R11G11B10_FLOAT"));
+    }
+
+    [Fact]
+    public void SpecialFloatsAndIntegerCodesStayExact()
+    {
+        // R11: exponent 31, mantissa 0 = +Inf; G11: exponent 31, mantissa 1 = NaN.
+        uint x = (31u << 6) | ((31u << 6 | 1u) << 11);
+        var r = TexelDecoder.Decode(BitConverter.GetBytes(x), "R11G11B10_FLOAT", 4, 0, 0);
+        Assert.Equal("Infinity", r["value"]![0]!.GetValue<string>());
+        Assert.Equal("NaN", r["value"]![1]!.GetValue<string>());
+        var u = TexelDecoder.Decode(Convert.FromHexString("FFFF0100"), "DXGI_FORMAT_R16G16_SNORM", 4, 0, 0);
+        Assert.Equal(new long[] { -1, 1 }, u["value"]!.AsArray().Select(v => v!.GetValue<long>()).ToArray());
+        Assert.Equal("decode.unsupported_format", TexelDecoder.Decode(new byte[8], "DXGI_FORMAT_R16G16B16A16_TYPELESS", 8, 0, 0)["error"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void PixelHistoryDecodesTypelessRecordWithTheRecordedViewFormat()
+    {
+        static JsonObject Rec(string mod, long? gid, string format, string before, string after) => new()
+        {
+            ["modType"] = mod, ["globalId"] = gid, ["stage"] = "OM", ["killReason"] = "none", ["format"] = format,
+            ["beforeHex"] = before, ["afterHex"] = after,
+            ["slot"] = new JsonObject { ["space"] = 0, ["index"] = 0 }, ["texel"] = new JsonObject { ["x"] = 1, ["y"] = 2 },
+        };
+        string pad = new('0', 16), one = "003C003C003C003C"; // four halves of 1.0
+        var data = new JsonObject
+        {
+            ["resource"] = new JsonObject(), ["subresource"] = new JsonObject(),
+            ["pixels"] = new JsonArray(new JsonObject
+            {
+                ["x"] = 1, ["y"] = 2, ["status"] = "full",
+                ["records"] = new JsonArray(
+                    Rec("recreation", null, "DXGI_FORMAT_R16G16B16A16_TYPELESS", pad + pad, one + pad),
+                    Rec("draw", 5, "DXGI_FORMAT_R16G16B16A16_FLOAT", one + pad, pad + pad)),
+            }),
+        };
+        var shaped = PixCli.Operations.GpuPixelHistoryOperation.Shape(data, new Dictionary<long, List<JsonObject>>(), null);
+        var rec = shaped["pixels"]![0]!["records"]!.AsArray();
+        Assert.Equal("DXGI_FORMAT_R16G16B16A16_TYPELESS", rec[0]!["format"]!.GetValue<string>());
+        Assert.Equal("DXGI_FORMAT_R16G16B16A16_FLOAT", rec[0]!["decodedAs"]!["format"]!.GetValue<string>());
+        Assert.Equal(new[] { 1.0, 1.0, 1.0, 1.0 }, rec[0]!["after"]!["value"]!.AsArray().Select(v => v!.GetValue<double>()).ToArray());
+        Assert.Null(rec[1]!["decodedAs"]);
+    }
+}

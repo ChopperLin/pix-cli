@@ -2196,3 +2196,61 @@ in local notes, not in Git):
   driver errors. Screen checks used `PrintWindow` (PW_RENDERFULLCONTENT) with a DPI-aware process: plain
   `CopyFromScreen` without DPI awareness saw only the top-left 2560x1440 of the 3840x2160 desktop at
   150 % scaling.
+
+## Batch Y (2026-11-21): an Agent walk-through of the editor capture (no known bug)
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 32.0.16.1742, the editor capture of batch X
+(a commercial engine's editor viewport, 1,619,440,045 bytes, captured and replayed on the same machine,
+no `ignore-incompatibilities`), workspace `.local/ws`. Engine-specific facts (resource, material and
+pass names, traced values) are kept in local notes, not in Git; this section keeps what concerns
+pix-cli. The question was not a known bug but whether an Agent can find its way through an unmarked
+engine frame with pix-cli alone: walk from one screen pixel back to the lighting, then check PIX's
+warnings. Analysis sessions: 6 `gpu.pixel-history`, 2 `gpu.pixel-history-batch`, 3 `gpu.texture-stats`,
+1 `gpu.shader-debug`, 1 `gpu.resource-states`, 1 `gpu.debug-layer`, 5 `gpu.warnings` groups;
+`gpu.bindings` needed no replay. No `nvlddmkm` / Display events, no LiveKernelReports, no leftover PIX
+processes. Outputs in `.local/walk/` (not in Git).
+
+**Frame shape.**
+- **No PIX markers.** The 26 "markers" `gpu.marker-work` lists are `ExecuteIndirect` events with one
+  child. The frame is 42,516 flat events (graphics: 5,203 `DrawIndexedInstanced`, 110 `Dispatch`,
+  26 `ExecuteIndirect`, 566 barriers; compute queue: 157 `Dispatch`, 34 `ExecuteIndirect`). Paging the
+  whole list takes 86 `gpu.events` calls (19.3 s); `gpu.resources` 21 pages (10,361 resources, 4.2 s).
+- **Resource and PSO debug names carry the structure** (render targets named by role, PSOs named after
+  their material), so `gpu.bindings` per work item replaces markers.
+- Present names the backbuffer resource, which is written once per frame.
+
+**One screen pixel traced to the lighting, 10 hops.** Each hop is `gpu.pixel-history` (8–12 s) on the
+input and `gpu.bindings` (3–5 s) on its last writer: from the backbuffer through the post-processing
+chain to an R11G11B10_FLOAT lighting target, whose records are a clear, two lighting resolves that
+change the texel and later draws that fail depth or leave it. `gpu.shader-debug` of the pixel at the
+last resolve: DXBC, no PDB (`missing_pdb`), 75 steps, and its output equals the value the history shows
+added, up to R11G11B10 rounding. `gpu.pixel-history-batch` of two targets: 10.9 s vs 16.8 s single.
+
+**Gaps found and fixed.**
+- **Y1. Pixel history did not decode R11G11B10_FLOAT** (the lighting targets of this capture) nor SNORM,
+  R10G10B10A2_UINT, R9G9B9E5, packed 16-bit or depth-stencil: `decode.unsupported_format`. `TexelDecoder`
+  (pixel history, `gpu.resource --pixel`) now falls back to `TextureImage`'s full decoder (stored
+  domain: UNORM / SNORM codes, floats as values, NaN / Inf as strings). Unit tests
+  `TexelDecoderGeneralTests`.
+- **Y2. Typeless records stayed undecoded.** A `recreation` record carries the resource's TYPELESS
+  format; it is now decoded with the view format PIX recorded for the other modifications of the same
+  texel, when exactly one of that texel size exists, and says so (`decodedAs.format`, `decodedAs.basis`).
+  On the editor capture the recreation record of an R16G16B16A16 target decodes this way.
+- **Y3. `gpu.resource-history` `programStateUnavailable` read like missing coverage** (1,025 of 6,503
+  work items). Now split per API call: `ResourceBarrier` 730, `DiscardResource` 122, `ExecuteIndirect`
+  60 (parents; their draws / dispatches are child work items with state), `Signal` 40,
+  `ClearRenderTargetView` 37, `Wait` 16, `CopyTextureRegion` 8, `ClearDepthStencilView` 7,
+  `CopyBufferRegion` 2, `ResolveQueryData` 2, `Present` 1. No draw or dispatch lacks state.
+
+**Correctness checks.**
+- `gpu.texture-stats`: no NaN / Inf in the lighting target, in the R16G16B16A16 post-processing input
+  (`--interpret-as R16G16B16A16_FLOAT`) or in the exposure texture.
+- `gpu.warnings`: static-analysis 4 (performance), dynamic-analysis 0, sdk-layers 7, warnings-analysis
+  16, driver-reported `feature.unsupported_by_adapter` (E_NOTIMPL). `gpu.debug-layer`: verdict passed
+  with the known device-removed log line (G0.4, also on the fixture).
+- **Followed up: "Potentially incorrect subresource transitions" x9** (experimental) on the compute
+  queue. `gpu.event` on the barriers gives the subresources each one moves, and
+  `gpu.pixel-history-batch` on texel (0,0) of the upper mips shows which mips a dispatch wrote and
+  which have no modification in the frame, so "transitioned but never written" can be told from the
+  facts. `gpu.resource-states` cannot show this per subresource: PIX's history record carries only the
+  base state and `D3D12SubresourceStateCount` (the response blob has no per-subresource states).
