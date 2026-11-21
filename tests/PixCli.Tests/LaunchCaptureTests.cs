@@ -127,6 +127,45 @@ public class LaunchCaptureFixtureTests
         AssertLaterFrame(Data("gpu.events", "--capture", outPath, "--workspace", ws, "--limit", "3"));
     }
 
+    /// <summary>Trigger-file mode: each appearance of the file takes one capture (the file is consumed).</summary>
+    [Fact]
+    public async Task TriggerFileTakesOneCapturePerAppearance()
+    {
+        string? exe = FixtureExe();
+        if (exe == null || ApiHostRunner.Locate() == null) return;
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        string dir = Directory.CreateTempSubdirectory("pix-cli-acq-").FullName;
+        string trigger = Path.Combine(dir, "go.trigger"), outDir = Path.Combine(dir, "caps");
+        var run = Task.Run(() => PixRun.Run(new[] { "acquire.launch-capture", "--workspace", ws, "--exe", exe, "--setenv", "FIXTURE_SECONDS=40",
+            "--trigger-file", trigger, "--captures", "2", "--key-wait-seconds", "30", "--out-dir", outDir }));
+        await Task.Delay(4000);
+        File.WriteAllText(trigger, "");
+        var sw = Stopwatch.StartNew();
+        while (File.Exists(trigger) && sw.Elapsed < TimeSpan.FromSeconds(20)) await Task.Delay(100);
+        Assert.False(File.Exists(trigger), "the host did not consume the trigger file");
+        File.WriteAllText(trigger, "");
+        var (text, exit) = await run;
+        Assert.True(exit == Program.ExitOk, text);
+        var d = JsonNode.Parse(text)!["data"]!;
+        Assert.Equal("trigger-file", d["mode"]!.GetValue<string>());
+        Assert.Equal(2, d["captures"]!.AsArray().Count);
+        Assert.Equal(2, d["timeline"]!.AsArray().Count(t => t!["step"]!.GetValue<string>() == "trigger"));
+        Assert.False(File.Exists(trigger));
+    }
+
+    [Fact]
+    public void TriggerFileThatAlreadyExistsIsRefused()
+    {
+        string? exe = FixtureExe();
+        if (exe == null) return;
+        string dir = Directory.CreateTempSubdirectory("pix-cli-acq-").FullName;
+        string trigger = Path.Combine(dir, "go.trigger");
+        File.WriteAllText(trigger, "");
+        var (text, exit) = PixRun.Run(new[] { "acquire.launch-capture", "--exe", exe, "--trigger-file", trigger, "--out", Path.Combine(dir, "x.wpix") });
+        Assert.NotEqual(Program.ExitOk, exit);
+        Assert.Equal(ErrorCodes.UsageInvalidArgument, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
+    }
+
     [Theory]
     [InlineData("--capture-key", "F13")]
     [InlineData("--capture-key", "G1")]
