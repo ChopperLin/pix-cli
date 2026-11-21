@@ -2058,3 +2058,75 @@ Tests (all pass): `BatchWUnitTests` (target spec, `--origin` conversion, orienta
 scene, heap placement, engine teardown states) and `BatchWFixtureTests` (pixel-history batch = single calls with a
 per-item error, shader-debug batch = single call + `debug.no_invocation` item + artifact paging and identity check,
 fixture orientation identity and `--origin screen` statistics).
+
+## Batch X (2026-11-21): performance-logging permission, G5.1–G5.3 closed; batch V's game checks
+
+PIX 2610.28 (`WinPIX_release_2610.28001`), RTX 5080 / driver 617.42 (32.0.16.1742). After a reboot the logon
+token carries `BUILTIN\Performance Log Users` (S-1-5-32-559, enabled); the user was already a member and NVIDIA's
+`RmProfilingAdminOnly` is 0, only the token was stale. Fixture work on `fixture-gpu` (workspace `.local/ws-main`), game
+work on `game-2610/DLSSRR-ON.wpix` / `DLSSRR-OFF.wpix` (workspace `.local/ws`, warm cache,
+`--analysis-flags ignore-incompatibilities`). 6 game replays, about 15 small fixture replays; no
+`gpu.driver_errors_during_run`, no `replay.gpu_reset`, no nvlddmkm / Display event in the System log, no new
+LiveKernelReports or `WinPixEngineHost-*.dxdmp`, no PIX process left behind.
+
+### G5.1 timing
+
+`gpu.timing` on the fixture: `CollectTiming` 277 ms (whole request 4 s), 14 timed events of the 34-event queue.
+The PIX API documents no unit for `PIX_EVENT_TIMING`. pixtool `save-event-list` has four timing columns, and the
+same 14 rows carry values there. Two `gpu.timing` runs and four pixtool runs:
+
+| API field | pixtool column | Dispatch (GID 2) over the runs |
+|---|---|---|
+| topStart | Execution Start Time (ns) | 13,600 to 15,136 |
+| topDuration | TOP to EOP Duration (ns) | 128 (all runs) |
+| eopStart | EOP Start Time (ns) | 0 (all runs; the dispatch is the first EOP) |
+| eopDuration | EOP to EOP Duration (ns) | 13,728 to 15,264 |
+
+Every field of every event agrees within the replay-to-replay spread (the frame shifts by up to ~1.5 us between
+replays; values are multiples of 32 ns), so the unit is ns. `units` now states it with the column mapping and the
+basis ("observed"). Test `TimingEqualsPixtoolTimingColumns` (same timed events, each field within max(4 us, 25 %)).
+The game was not timed (performance only, not this project's main line).
+
+**pixtool counter patterns are regular expressions.** `save-event-list --counters="TOP to EOP Duration (ns)"`
+exits 0 without the column; `--counters="TOP to EOP Duration \(ns\)"` adds it; `"*Start Time \(ns\)"` adds both
+start-time columns; `gpu__time_duration\.sum` matches the literal name. So pixtool turns `*` into `.*` and matches
+the whole name as a regex. pix-cli's `--counters` contract is a plain name with `*` as the only wildcard: it now
+escapes every other regex metacharacter before calling pixtool (`PixtoolCounterPattern`), and the column check uses
+the same glob semantics, so a wildcard that matches no column is `counter.not_collected` like an exact name (it was
+silently empty before). Unit test `CounterNamesWithRegexCharactersAreEscapedForPixtool`.
+
+### G5.2 occupancy, G5.3 high-frequency counters
+
+Both collect now. Fixture `gpu.occupancy --collect true`: 4 global series (one per stage) of 3 points 8.2 us apart
+over the 22 us frame. Only Sync CS is non-zero (1 slot at 21,760 ns). The fixture frame is too short for useful
+values, and there is no independent oracle (pixtool `collect-occupancy` writes nothing). `gpu.high-frequency-counters
+--collect true --counter-sets "NVIDIA: Unit Throughputs" --counters "VRAM Throughput(%)"`: 10 series in one pass,
+3 samples 8.2 us apart. The user counter has the same id and samples as the set member `NVIDIA: VRAM(%)`. pixtool
+`save-high-frequency-counters` (run by hand on a copy) collects all 140 counters in 11 passes with the same cadence
+and range (0 to 9 %), but only as integers. The API gives doubles. Values agree per pass, not per sample, because
+each pass is its own replay. The existing gated tests (`OccupancyFixtureTests`, `HighFrequencyCounterFixtureTests`)
+pass on the collected branch. None of this ran on the game: counters and occupancy are performance-only and the
+replay class that TDR'd most on this GPU.
+
+### O1 sampling
+
+With the permission, `StartCounterCollection` / `StopCounterCollection` succeed and `GetCounterData` returns
+E_NOTIMPL (0x80004001). The 2610.28 header declares `PIX_GET_COUNTER_DATA_DESC` as a placeholder and has no result
+interface. Sampled System Monitor values have no PIX API path, so `sampling.state` is now `unavailable: ...`. O1
+stays "verified, partial"; sampled counters are available from timing captures (`timing.counters`).
+
+### Batch V's game checks
+
+- **U13** `gpu.acceleration-structure --global-id 2779 --max-bottom-level 32` (DLSSRR-ON): bottomLevel total 902,
+  32 items, nextCursor 32; 210 KB result, 33 s.
+- **U18** `gpu.warnings --group warnings-analysis --resolve-cpu-links true` failed on every run with `host.internal`
+  (NullReferenceException in PIX's `WarningInstanceCellNavLink.ToString`). PIX's `NavigationObject.CreateFromNavLink`
+  returns null for an API object / PSO id of 0 and for view ids without a link. 17 cells of this group have view
+  NONE. pix-l2-host now reads the cell's `NavObject` itself: text null with `textState` "absent: ..." and the raw
+  target. Batches A and U never asked for this group on the game; the fixture has no such cell. Result: 14 warnings,
+  1,925 links, 45 s. That group's 213 queue links all point at GPU queues (`notCpuContext`). The CPU Timeline links
+  are in `static-analysis`: 6 of 6 resolve (`#93240` → `ExecuteCommandLists` with `ppCommandLists` obj#6, events
+  8352..8354), 30 s.
+- **U9** light buffers re-read with `gpu.resource-batch` (ON GID 2849 obj 1534, OFF GID 2732 obj 185, ~32 s each):
+  bytes identical to batch U's reads (SHA-256 098fbea8…, bcc8ae56…). Both reads now have `.buffer.json` sidecars.
+  `gpu.buffer-compare --format float4` verified both identities: 1,098 elements, 297 differ.

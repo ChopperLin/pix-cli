@@ -87,17 +87,24 @@ internal static class Warnings
 
     private static JsonNode Cell(WarningInstanceCell cell)
     {
-        var o = new JsonObject { ["text"] = cell.ToString() };
+        var o = new JsonObject();
         switch (cell)
         {
             case WarningInstanceCellNavLink link:
+                // PIX's NavigationObject.CreateFromNavLink returns null for an API object / PSO id of 0 and for
+                // view ids it has no link for; the cell's ToString then throws (seen on DLSSRR-ON warnings-analysis).
+                // The GUI shows no link text there; the raw view and parameters are still reported.
+                o["text"] = link.NavObject?.ToString();
+                if (link.NavObject == null) o["textState"] = "absent: PIX builds no navigation object for this link (object id 0 or a view without a link)";
                 o["kind"] = "link";
                 o["target"] = NavTarget(link.NavLink);
                 break;
             case WarningInstanceCellResourceStates:
+                o["text"] = cell.ToString();
                 o["kind"] = "resource-states";
                 break;
             default:
+                o["text"] = cell.ToString();
                 o["kind"] = "text";
                 break;
         }
