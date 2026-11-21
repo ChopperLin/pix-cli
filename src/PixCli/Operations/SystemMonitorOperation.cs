@@ -78,6 +78,11 @@ internal sealed class SystemMonitorOperation : IOperation
                     : "failed";
                 if (st == PerfPermission.HResult) s["permissionEvidence"] = PerfPermission.Evidence();
             }
+            else if (s["getCounterData"]?.GetValue<string>() is { } gd && gd.Contains("0x80004001", StringComparison.Ordinal))
+            {
+                // Observed with the permission granted (2026-11-21): Start/Stop succeed, GetCounterData is E_NOTIMPL.
+                s["state"] = "unavailable: StartCounterCollection succeeded but GetCounterData returned E_NOTIMPL (0x80004001); PIX 2610.28 declares PIX_GET_COUNTER_DATA_DESC as a placeholder and ships no result interface, so sampled System Monitor values have no PIX API path. Sampled counters of a timing capture: timing.counters";
+            }
             result["sampling"] = s;
         }
         return result;

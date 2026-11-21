@@ -192,8 +192,8 @@ internal sealed class GpuEventsOperation : IOperation
                 string csvPath = run.Artifact("events.csv");
                 var cmd = run.OpenCapture().Command("save-event-list").Positional(csvPath);
                 if (queue != null) cmd.Option("queue-name", queue);
-                foreach (var c in counters) cmd.Option("counters", c);
-                foreach (var g in groups) cmd.Option("counter-groups", g);
+                foreach (var c in counters) cmd.Option("counters", PixtoolCounterPattern(c));
+                foreach (var g in groups) cmd.Option("counter-groups", PixtoolCounterPattern(g));
                 var inv = run.Runner.RunChecked("save-event-list", cmd, run.Timeout);
                 if (!File.Exists(csvPath))
                     throw new PixCliException(ErrorCodes.ArtifactInvalid, "pixtool reported success but wrote no event list.", null, new JsonObject { ["invocation"] = inv.ToJson() });
@@ -219,6 +219,29 @@ internal sealed class GpuEventsOperation : IOperation
     }
 
     /// <summary>
+    /// pixtool 2610.28 matches --counters / --counter-groups as a whole-name regular expression after
+    /// turning '*' into '.*' (observed: "TOP to EOP Duration (ns)" matched nothing, "...\(ns\)" matched
+    /// the column, "*Start Time \(ns\)" matched both start-time columns). pix-cli's contract is a plain
+    /// name with '*' as the only wildcard, so every other regex metacharacter is escaped.
+    /// </summary>
+    internal static string PixtoolCounterPattern(string glob)
+    {
+        var sb = new System.Text.StringBuilder(glob.Length + 8);
+        foreach (char ch in glob)
+        {
+            if (ch != '*' && "\\^$.|?+()[]{}".Contains(ch)) sb.Append('\\');
+            sb.Append(ch);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>pix-cli's counter-name pattern: whole name, ordinal, '*' matches any run of characters.</summary>
+    internal static bool GlobMatches(string glob, string name) =>
+        System.Text.RegularExpressions.Regex.IsMatch(name,
+            "^" + System.Text.RegularExpressions.Regex.Escape(glob).Replace("\\*", ".*") + "$",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    /// <summary>
     /// pixtool exits 0 and silently drops a counter's column when PIX disables its GPU plugin
     /// (observed: "GPU Plugin initialization failed: 0x81dd0100 ... unsupported by Perfworks" during
     /// a GPU driver error burst). An exactly named counter missing from the CSV is an error, never null.
@@ -226,8 +249,9 @@ internal sealed class GpuEventsOperation : IOperation
     internal static void EnsureCountersCollected(string csvText, IEnumerable<string> requested, PixCli.Tools.PixtoolRunner.Invocation inv, JsonObject? driverEvents)
     {
         string header = csvText.Split('\n', 2)[0];
-        var columns = header.Split(',').Select(c => c.Trim()).ToHashSet(StringComparer.Ordinal);
-        var missing = requested.Where(c => !c.Contains('*') && !columns.Contains(c)).ToList();
+        var columns = header.Split(',').Select(c => c.Trim().TrimStart('﻿')).ToList();
+        // A wildcard pattern that matched no column is missing too: pixtool exits 0 either way.
+        var missing = requested.Where(c => !columns.Any(col => GlobMatches(c, col))).ToList();
         if (missing.Count == 0) return;
         string log = File.Exists(inv.LogPath) ? File.ReadAllText(inv.LogPath) : "";
         var plugin = PixCli.Tools.GpuDriverEvents.PluginFailures(log);

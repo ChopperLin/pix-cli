@@ -574,7 +574,20 @@ internal sealed class GpuTimingOperation : IOperation
         }, "events");
         result["queue"] = queue.DeepClone();
         result["eventsWithTiming"] = data["events"]!.AsArray().Count;
-        result["units"] = "undocumented by the PIX API (PIX_EVENT_TIMING); see survey for the observed unit";
+        // PIX_EVENT_TIMING documents no unit. Observed on 2610.28 (fixture-gpu, RTX 5080): every field equals
+        // pixtool's nanosecond column of the same name within replay-to-replay variation (survey, batch X).
+        result["units"] = new JsonObject
+        {
+            ["unit"] = "ns",
+            ["basis"] = "observed: equals pixtool save-event-list timing columns (PIX API PIX_EVENT_TIMING documents no unit)",
+            ["pixtoolColumns"] = new JsonObject
+            {
+                ["topStart"] = "Execution Start Time (ns)",
+                ["topDuration"] = "TOP to EOP Duration (ns)",
+                ["eopStart"] = "EOP Start Time (ns)",
+                ["eopDuration"] = "EOP to EOP Duration (ns)",
+            },
+        };
         result["additionalDataSources"] = new JsonObject
         {
             ["requested"] = data["collectAdditionalDataSources"]?.DeepClone(),

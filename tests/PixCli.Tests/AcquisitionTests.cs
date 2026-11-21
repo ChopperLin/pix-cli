@@ -96,6 +96,9 @@ public class SystemMonitorTests
         Assert.True(d["metrics"]!["gpus"]!.AsArray().Count >= 1);
         Assert.True(d["catalog"]!["counterTotal"]!.GetValue<int>() > 0);
         Assert.Contains(d["catalog"]!["counters"]!["items"]!.AsArray(), c => c!["displayName"]!.GetValue<string>() == "Frames per second");
-        Assert.NotNull(d["sampling"]!["start"]);
+        var sampling = d["sampling"]!;
+        Assert.NotNull(sampling["start"]);
+        if (sampling["start"]!.GetValue<string>() == "ok" && sampling["getCounterData"]!.GetValue<string>().Contains("0x80004001"))
+            Assert.StartsWith("unavailable:", sampling["state"]!.GetValue<string>());
     }
 }

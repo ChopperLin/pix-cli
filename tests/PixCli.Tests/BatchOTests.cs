@@ -50,8 +50,31 @@ public class GpuDriverEvidenceTests
         var ex = Assert.Throws<PixCliException>(() => GpuEventsOperation.EnsureCountersCollected(csv, new[] { "CS Invocations", "CTAs Completed", "D3D*" }, inv, null));
         Assert.Equal(ErrorCodes.CounterNotCollected, ex.Code);
         Assert.Equal("CTAs Completed", ex.Details!["missingCounters"]![0]!.GetValue<string>());
+        Assert.Equal("D3D*", ex.Details["missingCounters"]![1]!.GetValue<string>()); // a wildcard that matched nothing
         Assert.Single(ex.Details["pluginFailure"]!.AsArray());
         GpuEventsOperation.EnsureCountersCollected(csv, new[] { "CS Invocations", "IA*" }, inv, null);
+    }
+
+    [Fact]
+    public void CounterNamesWithRegexCharactersAreEscapedForPixtool()
+    {
+        // pixtool treats --counters as a regex with '*' -> '.*'; "(ns)" unescaped matched no column.
+        Assert.Equal(@"TOP to EOP Duration \(ns\)", GpuEventsOperation.PixtoolCounterPattern("TOP to EOP Duration (ns)"));
+        Assert.Equal(@"*Start Time \(ns\)", GpuEventsOperation.PixtoolCounterPattern("*Start Time (ns)"));
+        Assert.Equal(@"gpu__time_duration\.sum", GpuEventsOperation.PixtoolCounterPattern("gpu__time_duration.sum"));
+        Assert.Equal(@"VRAM Throughput\(%\)", GpuEventsOperation.PixtoolCounterPattern("VRAM Throughput(%)"));
+        Assert.True(GpuEventsOperation.GlobMatches("TOP to EOP Duration (ns)", "TOP to EOP Duration (ns)"));
+        Assert.True(GpuEventsOperation.GlobMatches("*Start Time (ns)", "EOP Start Time (ns)"));
+        Assert.False(GpuEventsOperation.GlobMatches("gpu__time_duration.sum", "gpu__time_durationXsum"));
+        Assert.False(GpuEventsOperation.GlobMatches("PS Invocations", "PS Invocations 2"));
+
+        string dir = Directory.CreateTempSubdirectory("pix-cli-o-").FullName;
+        string logPath = Path.Combine(dir, "save-event-list.pixtool.log");
+        File.WriteAllText(logPath, "");
+        var proc = new BoundedProcessResult(0, false, 1, "", "", 0, 0, false, false, "", "", Array.Empty<string>());
+        var inv = new PixtoolRunner.Invocation(proc, logPath, Array.Empty<string>());
+        const string csv = "﻿Queue ID, Parent, Name, Global ID, EOP Start Time (ns), TOP to EOP Duration (ns)\n0, -1, Signal, 1, 0, 0\n";
+        GpuEventsOperation.EnsureCountersCollected(csv, new[] { "TOP to EOP Duration (ns)", "*Start Time (ns)" }, inv, null);
     }
 }
 
