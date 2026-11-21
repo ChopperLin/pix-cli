@@ -271,7 +271,12 @@ internal sealed class GpuPixelHistoryOperation : IOperation
                 continue;
             }
             o["status"] = p["status"]!.DeepClone();
-            o["records"] = new JsonArray(p["records"]!.AsArray().Select(r => (JsonNode)Record(r!.AsObject(), events)).ToArray());
+            var records = p["records"]!.AsArray().Select(r => r!.AsObject()).ToList();
+            // A typeless record (typically 'recreation': the resource's own format) is read with the view
+            // format PIX recorded for a later modification of the same texel, when exactly one such format
+            // of the same texel size exists; the record says so (decodedAs).
+            var viewFormats = records.Select(r => r["format"]!.GetValue<string>()).Where(f => !TextureImage.IsTypeless(f)).Distinct().ToList();
+            o["records"] = new JsonArray(records.Select(r => (JsonNode)Record(r, events, viewFormats)).ToArray());
             outPixels.Add(o);
         }
         return new JsonObject
@@ -283,9 +288,15 @@ internal sealed class GpuPixelHistoryOperation : IOperation
         };
     }
 
-    private static JsonObject Record(JsonObject r, Dictionary<long, List<JsonObject>> events)
+    private static JsonObject Record(JsonObject r, Dictionary<long, List<JsonObject>> events, IReadOnlyList<string> viewFormats)
     {
         string format = r["format"]!.GetValue<string>();
+        string decodeFormat = format;
+        if (TextureImage.IsTypeless(format) && TypelessSize(format) is { } size)
+        {
+            var same = viewFormats.Where(f => TexelDecoder.BytesPerTexel(f) == size).ToList();
+            if (same.Count == 1) decodeFormat = same[0];
+        }
         var o = new JsonObject
         {
             ["modType"] = r["modType"]!.DeepClone(),
@@ -301,11 +312,26 @@ internal sealed class GpuPixelHistoryOperation : IOperation
         o["stage"] = r["stage"]!.DeepClone();
         o["killReason"] = r["killReason"]!.DeepClone();
         o["format"] = format;
-        o["before"] = Value(r["beforeHex"]!.GetValue<string>(), format);
-        o["after"] = Value(r["afterHex"]!.GetValue<string>(), format);
+        if (decodeFormat != format)
+            o["decodedAs"] = new JsonObject
+            {
+                ["format"] = decodeFormat,
+                ["basis"] = "the record's format is typeless; this is the view format PIX recorded for the other modifications of this texel (the only one of this texel size)",
+            };
+        o["before"] = Value(r["beforeHex"]!.GetValue<string>(), decodeFormat);
+        o["after"] = Value(r["afterHex"]!.GetValue<string>(), decodeFormat);
         o["slot"] = r["slot"]!.DeepClone();
         o["texel"] = r["texel"]!.DeepClone();
         return o;
+    }
+
+    /// <summary>Texel bytes of a TYPELESS format (R16G16B16A16_TYPELESS → 8); null when the size is not whole bytes or unknown.</summary>
+    private static int? TypelessSize(string format)
+    {
+        string f = TextureImage.Strip(format);
+        if (!f.EndsWith("_TYPELESS", StringComparison.Ordinal)) return null;
+        string probe = f[..^"_TYPELESS".Length];
+        return TextureImage.BytesPerTexel(probe + "_UINT") ?? TextureImage.BytesPerTexel(probe + "_UNORM");
     }
 
     private static JsonObject Value(string hex, string format)

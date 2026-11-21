@@ -44,6 +44,7 @@ internal static class ResourceHistory
         var usages = new List<(WorkItem Item, JsonObject Json, List<string> Kinds)>();
         var workItems = new List<WorkItem>();
         int stateQueries = 0, stateUnavailable = 0, unresolvedViews = 0;
+        var unavailableByCall = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var q in queues)
         {
             if (q.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU) continue;
@@ -78,7 +79,13 @@ internal static class ResourceHistory
                     }
                 }
                 stateQueries++;
+                int unavailableBefore = stateUnavailable;
                 var bound = BoundViews(doc, e, resourceId, ref stateUnavailable, ref unresolvedViews);
+                if (stateUnavailable != unavailableBefore)
+                {
+                    string callName = names[i].Split('(')[0].Trim();
+                    unavailableByCall[callName] = unavailableByCall.GetValueOrDefault(callName) + 1;
+                }
                 if (bound.Count > 0)
                 {
                     json["boundViews"] = bound;
@@ -109,6 +116,10 @@ internal static class ResourceHistory
                 ["workItemsScanned"] = workItems.Count,
                 ["programStateQueries"] = stateQueries,
                 ["programStateUnavailable"] = stateUnavailable,
+                // Per API call name: on the editor capture (survey, batch Y) these are the work items that bind no
+                // pipeline (barriers, copies, clears, fences) and ExecuteIndirect parents (their draws/dispatches are
+                // child work items with their own Global ID and program state). Facts, no interpretation.
+                ["programStateUnavailableByCall"] = new JsonObject(unavailableByCall.Select(kv => KeyValuePair.Create(kv.Key, (JsonNode?)kv.Value))),
                 ["boundViewsWithUnknownResource"] = unresolvedViews,
             },
             ["usages"] = list,
