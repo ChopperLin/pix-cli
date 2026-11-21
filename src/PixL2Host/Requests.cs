@@ -30,6 +30,7 @@ internal static class Requests
         return op switch
         {
             "gpu.pixel-history" => PixelHistory.Run(capture, request, timeout, ignore, lockMs),
+            "gpu.pixel-trace" => PixelTrace.Run(capture, request, timeout, ignore, lockMs),
             "gpu.shader-references" => ShaderReferences.Run(capture, request, timeout, ignore, lockMs),
             "gpu.warnings" => Warnings.Run(capture, request, timeout, ignore, lockMs),
             "gpu.pso-usage" => PsoUsage.Run(capture, request, timeout, ignore, lockMs),

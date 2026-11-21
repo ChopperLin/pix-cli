@@ -87,7 +87,7 @@ internal static class PixelHistory
         };
     }
 
-    private static JsonObject Query(Session session, ulong engineId, uint x, uint y, uint z, uint mip, uint slice, uint sample)
+    internal static JsonObject Query(Session session, ulong engineId, uint x, uint y, uint z, uint mip, uint slice, uint sample)
     {
         var args = new PixOpGetPixelHistory { GpuResourceId = engineId, X = x, Y = y, Z = z, mipLevel = mip, Slice = slice, Sample = sample };
         var req = session.Send(PixOpcode.PIX_OP_GET_PIXEL_HISTORY, new BlobBuilder().Append(args).ToBlob());
