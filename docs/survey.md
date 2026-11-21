@@ -2254,3 +2254,36 @@ added, up to R11G11B10 rounding. `gpu.pixel-history-batch` of two targets: 10.9 
   which have no modification in the frame, so "transitioned but never written" can be told from the
   facts. `gpu.resource-states` cannot show this per subresource: PIX's history record carries only the
   base state and `D3D12SubresourceStateCount` (the response blob has no per-subresource states).
+
+**Follow-up (same day): the two wrappers the walk-through asked for.**
+- **`gpu.frame-outline`** (no replay). New PIX API host request `gpu.work-item-outputs`: per work item
+  of a queue the call name, command list, marker path, pipeline state and the resources of its bound
+  RTV / DSV / UAV views (`GetProgramState` → `GetResourceViews`). On 2610.28 barriers, clears, discards
+  and ExecuteIndirect parents also have a program state, but `GetResourceViews` fails with E_FAIL for
+  them; only draws and dispatches resolve views (graphics queue: 5,321 of 6,126). The wrapper groups
+  consecutive work items with the same marker path and the same output set (by resource, order
+  ignored) into segments; items without views join the next segment. Editor capture: 260 graphics
+  segments (165 draw, 94 dispatch, one tail) and 61 compute segments; the largest are the shadow-map
+  and G-buffer runs (up to 1,472 draws), then lighting and the post chain with one segment per
+  resolve / blur / copy. First call 13.2 s, cached 0.3 s.
+  Fixture: 3 segments equal to main.cpp's `Frame/ComputePass`, `Frame/OffscreenPass` and the present tail.
+- **`gpu.pixel-trace`** (one L2 session, `gpu.pixel-trace` in pix-l2-host). Per node: the texel's
+  pixel history (queried once per texel, cut to Global IDs before the reading work item), the base
+  record (last recreation / clear / copy / resolve) and the contributors after it that passed and
+  changed the bytes (latest first); per contributor PIX's active resource list (PSO and SRV / UAV
+  bind points); referenced SRV textures of the same mip-0 size become child nodes at the same texel
+  (`--follow-scaled` maps other sizes, labelled per input; `--skip-name-contains` lists matching inputs
+  without following them). A child whose texel has exactly the same records before its reader as an
+  existing node links to that node. Breadth first, `--max-nodes` (32, max 96), `--max-depth` (12).
+  Editor backbuffer pixel, skipping history, motion-vector and depth inputs by name: 31 nodes, 60 edges,
+  30 pixel-history queries, 22.1 s (11.7 s of it pixel history, bindings 34 ms), budget not exhausted:
+  the 10 hops of the hand walk, then the inputs of the lighting resolves down to a G-buffer draw. The
+  first version spent its 16-node budget on the temporal upsampler's history and motion-vector inputs
+  and repeated texels; the name skip, the larger default and the same-records link fixed both. Fixture:
+  RT (128,128) → clear 4, contributor Draw 6 (`FixtureTrianglePSO`), checker 64x64 `size_differs` or
+  (32,32) with `--follow-scaled`.
+- **A lead the trace surfaced (fact for a Skill, not a verdict):** a texture that several work items
+  read full-screen as an SRV gets, in this frame, only an aliasing barrier, a `DiscardResource` and two
+  small draws; no clear. At the traced texel a reader sees the frame-start content. Whether the readers
+  gate on a material flag is not visible from these facts, nor whether the replay reproduces what the
+  hardware leaves in discarded memory (the replay's frame-start value here is 0).

@@ -122,6 +122,8 @@ public static class OperationCatalog
         new GpuBufferCompareOperation(),
         new GpuMatchOperation(),
         new GpuPixelHistoryBatchOperation(),
+        new GpuPixelTraceOperation(),
+        new GpuFrameOutlineOperation(),
         new GpuShaderDebugBatchOperation(),
         new GpuOrientationOperation(),
         new DumpSummaryOperation(),
