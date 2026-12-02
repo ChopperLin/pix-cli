@@ -1745,24 +1745,16 @@ operations: 150 calls, 22 replays of the game (6 `gpu.resource-batch`, 4 `gpu.pi
 occupancy, high-frequency-counter, Dr. PIX, recapture or power-state work was run. One hand step (a
 float4 diff of two light buffers) shows a gap (U9). Case write-up: `.local/dlssrr-case/` (not in Git).
 
-### Case facts established with pix-cli
+### Facts about PIX and pix-cli established on this capture
 
-- **Render targets are stored bottom-up.** Texture row y is screen row 1079 − y (1080p). Batch I's
-  "wall" and "floor" boxes were screen boxes applied unflipped to texture coordinates, so its "floor"
-  numbers describe the upper wall; the claim that the floor's pink is in RR's specular input is withdrawn.
-- **Fireflies.** `gpu.pixel-history` works on compute-written UAV textures: the speckle texel 899,495 of
-  `_ReflectionTracedBuffer` is written by Dispatch 2782 (`RaytracingDeferred`), which copies
-  `_RTGbufferSceneColor` from DispatchRays 2779 (5.50, 2.72, 5.38; hit distance 10.4). OFF traces as many
-  (wall region: 1,514 texels with mean > 1 vs ON 1,311); OFF's ReflectionResolve 2698 + TemporalAccumulation
-  2704 leave 37 (one firefly 7.69 → ~1.0 → ~0.1); ON's PrepareDLSSRRGuideBuffers (2823) keeps 1,246 for RR:
-  its only clamp is [0, 65504] (`gpu.shader-disassembly`), and `gpu.shader-debug` thread (970,250) shows it
-  copying a traced neighbour's firefly into an untraced texel. The deferred lighting draw composites the same
-  unfiltered reflection into RR's colour input (OFF binds `_ReflectionDenoisedBuffer` at that slot).
-- **Floor pink** is a frame difference, not RR: the carpet has no RT reflection in either capture; OFF's
-  lighting draw 2732 adds pink (0.058, 0.017, 0.056), ON's 2849 blue (0.011, 0.012, 0.034); their 17,568-byte
-  light buffers differ in 297 of 1,098 float4s, and ON's previous frame (frame-start contents) was pink there.
-- **RR's output is not replayed:** `_DLSSRRTarget_3840x2160` is byte-identical before and after
-  `nv.ngx.dlssd.Evaluate` in replay (`gpu.texture-compare`); OFF's DLSS-SR is the same.
+The case conclusions themselves are in the local write-up, not in Git.
+
+- **Render targets can be stored bottom-up.** On this capture texture row y is screen row 1079 − y
+  (1080p). Screen boxes applied unflipped to texture coordinates gave batch I one wrong conclusion (U1).
+- **`gpu.pixel-history` works on compute-written UAV textures:** a texel is traced to the Dispatch that
+  wrote it, and from there to the DispatchRays output that Dispatch copies.
+- **NGX's output is not replayed:** the DLSS-RR target is byte-identical before and after
+  `nv.ngx.dlssd.Evaluate` in replay (`gpu.texture-compare`); the OFF capture's DLSS-SR is the same (U2).
 
 ### Game validation of fixture-closed rows
 
