@@ -47,7 +47,8 @@ internal static class Program
             string expectBuild = Required(a, "expect-build");
             var request = JsonNode.Parse(File.ReadAllText(Required(a, "request")))!.AsObject();
             response["pixApi"] = PrepareRuntime(pixDir, expectBuild);
-            response["data"] = Requests.Execute(request);
+            response["data"] = request["op"]?.GetValue<string>() == "host.check"
+                ? new JsonObject { ["started"] = true } : Requests.Execute(request);
             response["ok"] = true;
         }
         catch (HostException ex)

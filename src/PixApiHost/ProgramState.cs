@@ -122,7 +122,7 @@ internal static class ProgramState
         return o;
     }
 
-    private static JsonNode Shaders(IPixGenericPipeline pipeline)
+    internal static JsonNode Shaders(IPixGenericPipeline pipeline)
     {
         var shaders = PixApiExtensionsGpuCaptureResources.GetShaders(pipeline);
         var arr = new JsonArray();

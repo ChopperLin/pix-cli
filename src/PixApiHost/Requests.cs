@@ -46,6 +46,8 @@ internal static class Requests
         {
             "gpu.document" => Document(doc),
             "gpu.queue-events" => QueueEvents(doc, request),
+            "gpu.queue-event-lists" => new JsonObject { ["lists"] = new JsonArray(request["queueIds"]!.AsArray()
+                .Select(id => (JsonNode)QueueEvents(doc, new JsonObject { ["queueId"] = id!.DeepClone() })).ToArray()) },
             "gpu.resources" => Resources(doc),
             "gpu.api-objects" => ApiObjects(doc),
             "gpu.program-state" => ProgramStateRequest(doc, request),
@@ -142,15 +144,7 @@ internal static class Requests
         bool apiCallData = request["includeApiCallData"]?.GetValue<bool>() ?? false;
         HashSet<uint>? only = request["indices"] is JsonArray ix ? ix.Select(v => v!.GetValue<uint>()).ToHashSet() : null;
 
-        var all = Queues(doc);
-        var queue = queueId == null
-            ? all.FirstOrDefault(q => q.GetType() != PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
-            : all.FirstOrDefault(q => q.GetId() == queueId);
-        if (queue == null)
-            throw new HostException("queue.not_found", queueId == null ? "The capture has no GPU queue." : $"No queue with id {queueId}.",
-                new JsonObject { ["queues"] = new JsonArray(all.Select(q => (JsonNode)new JsonObject { ["id"] = q.GetId(), ["name"] = Str(q.GetName()), ["type"] = QueueType(q) }).ToArray()) });
-        if (queue.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
-            throw new HostException("queue.unsupported", "Reading events of the CPU timeline queue is not supported: PIX 2610.28 GetEvent crashed on it.");
+        var queue = SelectGpuQueue(Queues(doc), queueId);
 
         uint count = queue.GetEventCount();
         var events = new JsonArray();
@@ -325,6 +319,19 @@ internal static class Requests
             });
         }
         return new JsonObject { ["count"] = n, ["objects"] = list };
+    }
+
+    internal static IPixGpuCaptureQueueInfo SelectGpuQueue(List<IPixGpuCaptureQueueInfo> all, uint? queueId)
+    {
+        var queue = queueId == null
+            ? all.FirstOrDefault(q => q.GetType() != PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
+            : all.FirstOrDefault(q => q.GetId() == queueId);
+        if (queue == null)
+            throw new HostException("queue.not_found", queueId == null ? "The capture has no GPU queue." : $"No queue with id {queueId}.",
+                new JsonObject { ["queues"] = new JsonArray(all.Select(q => (JsonNode)new JsonObject { ["id"] = q.GetId(), ["name"] = Str(q.GetName()), ["type"] = QueueType(q) }).ToArray()) });
+        if (queue.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU)
+            throw new HostException("queue.unsupported", "Reading events of the CPU timeline queue is not supported: PIX 2610.28 GetEvent crashed on it.");
+        return queue;
     }
 
     private static List<IPixGpuCaptureQueueInfo> Queues(IPixGpuCaptureDocument doc)

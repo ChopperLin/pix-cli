@@ -105,6 +105,7 @@ internal sealed class AnalysisSession : IDisposable
         }
         s.gate = gate;
         sw.Restart();
+        string stage = "connect";
         try
         {
             var desc = Microsoft.PIX.Extension.DeviceConnection.PIX_CONNECTION_DESC.CreateLocal(default);
@@ -112,6 +113,7 @@ internal sealed class AnalysisSession : IDisposable
             s.connected = true;
             s.Report["connectMs"] = sw.ElapsedMilliseconds;
 
+            stage = "enumerateAdapters";
             var adapters = PixApiExtensionsGpuCaptureAnalysis.GetAdapters(s.Analysis);
             var list = new JsonArray();
             for (ulong i = 0; i < adapters.GetCount(); i++)
@@ -135,6 +137,7 @@ internal sealed class AnalysisSession : IDisposable
             s.Report["adapterId"] = adapter;
             s.Report["flags"] = flagNames;
 
+            stage = "startAnalysis";
             sw.Restart();
             var parameters = new PIX_ANALYSIS_PARAMS { Adapter = adapter, Flags = flags };
             try
@@ -147,18 +150,30 @@ internal sealed class AnalysisSession : IDisposable
                 s.Report["startAnalysisMs"] = sw.ElapsedMilliseconds;
                 s.Report["notifications"] = s.Sink.ToJson();
             }
+            stage = "setPowerState";
             ApplyPowerState(s, request);
             return s;
         }
-        catch (COMException ex)
+        // COM interop projects E_NOTIMPL as NotImplementedException. Keep the SDK's
+        // notifications and HRESULT for that failure just as for a COMException.
+        catch (Exception ex) when (ex is COMException or NotImplementedException)
         {
+            s.Report["stage"] = stage;
             s.Report["hresult"] = $"0x{ex.HResult:X8}";
             s.Report["notifications"] = s.Sink.ToJson();
             s.Dispose();
-            string code = s.Sink.Incompatibilities.Count > 0 ? "replay.incompatible_device"
-                        : (uint)ex.HResult is 0x887A0005 or 0x887A0006 or 0x887A0007 ? "replay.device_removed"
-                        : "replay.failed";
-            throw new HostException(code, $"Analysis did not start (0x{ex.HResult:X8}): {ex.Message}", s.Report);
+            string code = (uint)ex.HResult switch
+            {
+                0x8ABC006F => "replay.incompatible_device",
+                0x887A0005 or 0x887A0006 or 0x887A0007 => "replay.device_removed",
+                _ => "replay.failed",
+            };
+            throw new HostException(code, $"PIX analysis failed at {stage} (0x{ex.HResult:X8}): {ex.Message}", s.Report);
+        }
+        catch
+        {
+            s.Dispose();
+            throw;
         }
     }
 
@@ -179,10 +194,10 @@ internal sealed class AnalysisSession : IDisposable
         {
             s.Analysis.SetPowerState(id);
         }
-        catch (COMException ex)
+        catch (Exception ex) when (ex is COMException or NotImplementedException)
         {
+            s.Report["stage"] = "setPowerState";
             s.Report["powerState"] = new JsonObject { ["id"] = id, ["hresult"] = $"0x{ex.HResult:X8}", ["message"] = ex.Message };
-            s.Dispose();
             // Observed (Batch S): 0x887A0006 DXGI_ERROR_DEVICE_HUNG when a driver fault hit StartAnalysis's playback.
             string code = (uint)ex.HResult is 0x887A0005 or 0x887A0006 or 0x887A0007 ? "replay.device_removed" : "replay.power_state_failed";
             throw new HostException(code, $"SetPowerState({id}) failed (0x{ex.HResult:X8}): {ex.Message}", s.Report);
@@ -198,8 +213,8 @@ internal sealed class AnalysisSession : IDisposable
 
     public void Dispose()
     {
-        try { if (started) Analysis.StopAnalysis(); } catch (COMException) { }
-        try { if (connected) Analysis.Disconnect(); } catch (COMException) { }
+        try { if (started) Analysis.StopAnalysis(); } catch (Exception ex) when (ex is COMException or NotImplementedException) { }
+        try { if (connected) Analysis.Disconnect(); } catch (Exception ex) when (ex is COMException or NotImplementedException) { }
         started = connected = false;
         if (gate != null)
         {

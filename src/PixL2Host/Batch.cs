@@ -22,7 +22,7 @@ internal static class Batch
     /// <summary>Ops whose handler has no session state that outlives its own request (no breakpoints, no gather pass).</summary>
     private static readonly HashSet<string> Allowed = new(StringComparer.Ordinal)
     {
-        "gpu.pixel-history", "gpu.shader-debug",
+        "gpu.pixel-history", "gpu.shader-debug", "gpu.shader-disassembly", "gpu.root-constants",
     };
 
     [MethodImpl(MethodImplOptions.NoInlining)]

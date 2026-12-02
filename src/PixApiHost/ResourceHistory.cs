@@ -33,11 +33,14 @@ internal static class ResourceHistory
     {
         ulong resourceId = request["apiObjectId"]?.GetValue<ulong>() ?? throw new HostException("host.usage", "request.apiObjectId is required.");
         uint? onlyQueue = request["queueId"]?.GetValue<uint>();
+        if (onlyQueue.HasValue) queues = [Requests.SelectGpuQueue(queues, onlyQueue)];
 
+        bool edgesOnly = request["edgesOnly"]?.GetValue<bool>() == true;
+        long? from = request["fromGlobalId"]?.GetValue<long>(), to = request["toGlobalId"]?.GetValue<long>();
         IPixD3D12Resource res = FindResource(doc, resourceId);
         string token = $"obj#{resourceId}";
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var pixBindings = PixBindings(res);
+        var pixBindings = edgesOnly ? new JsonArray() : PixBindings(res);
         long bindingsMs = sw.ElapsedMilliseconds;
 
         sw.Restart();
@@ -49,7 +52,6 @@ internal static class ResourceHistory
         {
             if (q.GetType() == PIX_QUEUE_TYPE.PIX_QUEUE_TYPE_CPU) continue;
             uint qid = q.GetId();
-            if (onlyQueue != null && onlyQueue != qid) continue;
             uint n = q.GetEventCount();
             var names = new string[n];
             var parents = new uint[n];
@@ -63,7 +65,7 @@ internal static class ResourceHistory
                 string? call = e.ApiCallData.ToString();
                 // A marker has no API call data of its own (it is a PIX event, not an API call).
                 isMarker[i] = string.IsNullOrEmpty(call);
-                if (e.GpuId == None) continue;
+                if (e.GpuId == None || e.GpuId < from || e.GpuId > to) continue;
                 var item = new WorkItem(qid, e, names[i], InnermostMarker(i, names, parents, isMarker), call);
                 workItems.Add(item);
 
@@ -98,7 +100,7 @@ internal static class ResourceHistory
         }
         long scanMs = sw.ElapsedMilliseconds;
 
-        var reconciliation = Reconcile(pixBindings, usages, workItems);
+        var reconciliation = edgesOnly ? null : Reconcile(pixBindings, usages, workItems);
 
         var list = new JsonArray();
         foreach (var (item, json, _) in usages)
@@ -197,9 +199,9 @@ internal static class ResourceHistory
             pipeline = PixApiExtensionsGpuCaptureResources.GetGpuProgram<IPixGenericPipeline>(state);
             views = PixApiExtensionsGpuCaptureResources.GetResourceViews(pipeline);
         }
-        catch (Exception ex) when (ex is COMException or InvalidCastException)
+        catch (Exception ex) when (ex is COMException or InvalidCastException or NullReferenceException)
         {
-            // Clears, copies, barriers and queue-level calls carry no bound views (E_FAIL observed).
+            // Clears, copies, barriers and queue-level calls carry no bound views (E_FAIL / non-generic pipeline observed).
             unavailable++;
             return arr;
         }
