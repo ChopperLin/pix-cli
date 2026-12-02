@@ -20,6 +20,7 @@ public sealed record BoundedProcessResult(
     DateTime EndedUtc = default,
     int? ProcessId = null)
 {
+    public int? CpuBudgetPercent { get; init; }
     public int LeftoverProcessCount => LeftoverProcesses.Count;
 }
 
@@ -39,8 +40,9 @@ public static class BoundedProcess
         string label,
         TimeSpan timeout,
         string? workingDirectory = null,
-        long maxCaptureBytes = DefaultMaxCaptureBytes) =>
-        RunCore(fileName, psi => { foreach (var a in arguments) psi.ArgumentList.Add(a); }, runDirectory, label, timeout, workingDirectory, maxCaptureBytes);
+        long maxCaptureBytes = DefaultMaxCaptureBytes,
+        bool privateDesktop = false) =>
+        RunCore(fileName, psi => { foreach (var a in arguments) psi.ArgumentList.Add(a); }, runDirectory, label, timeout, workingDirectory, maxCaptureBytes, privateDesktop);
 
     /// <summary>Same as <see cref="Run"/>, with a caller-built raw command line (for tools that parse their own).</summary>
     public static BoundedProcessResult RunRaw(
@@ -50,8 +52,9 @@ public static class BoundedProcess
         string label,
         TimeSpan timeout,
         string? workingDirectory = null,
-        long maxCaptureBytes = DefaultMaxCaptureBytes) =>
-        RunCore(fileName, psi => psi.Arguments = rawArguments, runDirectory, label, timeout, workingDirectory, maxCaptureBytes);
+        long maxCaptureBytes = DefaultMaxCaptureBytes,
+        bool privateDesktop = false) =>
+        RunCore(fileName, psi => psi.Arguments = rawArguments, runDirectory, label, timeout, workingDirectory, maxCaptureBytes, privateDesktop);
 
     private static BoundedProcessResult RunCore(
         string fileName,
@@ -60,7 +63,7 @@ public static class BoundedProcess
         string label,
         TimeSpan timeout,
         string? workingDirectory,
-        long maxCaptureBytes)
+        long maxCaptureBytes, bool privateDesktop)
     {
         Directory.CreateDirectory(runDirectory);
         string stdoutPath = Path.Combine(runDirectory, label + ".stdout.txt");
@@ -82,17 +85,21 @@ public static class BoundedProcess
 
         var sw = Stopwatch.StartNew();
         var startedUtc = DateTime.UtcNow;
-        using var job = new ProcessJob();
-        using var process = new Process { StartInfo = psi };
-        process.Start();
+        int? budget = privateDesktop ? ProcessJob.BackgroundCpuPercent(Environment.GetEnvironmentVariable("PIX_CLI_BACKGROUND_CPU_PERCENT")) : null;
+        using var job = new ProcessJob(budget);
+        using var isolated = privateDesktop ? DesktopProcess.Start(psi, job) : null;
+        using var process = isolated?.Process ?? Process.Start(psi)!;
         int processId = process.Id;
-        job.Assign(process);
-        process.StandardInput.Close();
+        if (isolated == null)
+        {
+            job.Assign(process);
+            process.StandardInput.Close();
+        }
 
         using var stdoutSink = new CappedSink(stdoutPath, maxCaptureBytes);
         using var stderrSink = new CappedSink(stderrPath, maxCaptureBytes);
-        var stdoutTask = stdoutSink.PumpAsync(process.StandardOutput);
-        var stderrTask = stderrSink.PumpAsync(process.StandardError);
+        var stdoutTask = stdoutSink.PumpAsync(isolated?.Stdout ?? process.StandardOutput);
+        var stderrTask = stderrSink.PumpAsync(isolated?.Stderr ?? process.StandardError);
 
         bool exited = process.WaitForExit(timeout);
         if (!exited)
@@ -124,7 +131,7 @@ public static class BoundedProcess
             LeftoverProcesses: leftovers,
             StartedUtc: startedUtc,
             EndedUtc: DateTime.UtcNow,
-            ProcessId: processId);
+            ProcessId: processId) { CpuBudgetPercent = budget };
     }
 
     private sealed class CappedSink : IDisposable

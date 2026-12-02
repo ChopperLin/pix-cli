@@ -14,11 +14,14 @@ public sealed class PixtoolCommandLine
     private readonly List<string> tokens = new();
     private readonly List<string> display = new();
 
+    public bool UsesInteractiveDesktop { get; private set; }
+
     public IReadOnlyList<string> Display => display;
 
     public PixtoolCommandLine Command(string name)
     {
         RequirePlain(name);
+        if (name is "launch" or "launch-app" or "attach" or "take-capture" or "programmatic-capture" or "take-new-timing-capture") UsesInteractiveDesktop = true;
         tokens.Add(name);
         display.Add(name);
         return this;

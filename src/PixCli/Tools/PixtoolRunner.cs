@@ -24,12 +24,18 @@ public sealed partial class PixtoolRunner
 
     public sealed record Invocation(BoundedProcessResult Process, string LogPath, IReadOnlyList<string> Arguments)
     {
+        public bool PrivateDesktop { get; init; }
+        public long? AnalysisLockWaitMs { get; init; }
+
         public JsonObject ToJson() => new()
         {
             ["arguments"] = new JsonArray(Arguments.Select(a => (JsonNode)JsonValue.Create(a)!).ToArray()),
             ["exitCode"] = Process.ExitCode,
             ["timedOut"] = Process.TimedOut,
             ["elapsedMs"] = Process.ElapsedMs,
+            ["analysisLockWaitMs"] = AnalysisLockWaitMs,
+            ["cpuBudgetPercent"] = Process.CpuBudgetPercent,
+            ["desktop"] = PrivateDesktop ? "private" : "interactive",
             ["stdoutPath"] = Process.StdoutPath,
             ["stderrPath"] = Process.StderrPath,
             ["logPath"] = File.Exists(LogPath) ? LogPath : null, // pixtool writes no log for --help
@@ -72,8 +78,8 @@ public sealed partial class PixtoolRunner
         // Observed: a parallel timing capture turned a concurrent counter catalog into the
         // 22-counter D3D-only variant.
         using var gate = NeedsAnalysisGate(command) ? AnalysisGate.Acquire(timeout) : null;
-        var result = BoundedProcess.RunRaw(install.PixtoolPath, raw, runDirectory, label, timeout);
-        var invocation = new Invocation(result, logPath, display);
+        var result = BoundedProcess.RunRaw(install.PixtoolPath, raw, runDirectory, label, timeout, privateDesktop: !command.UsesInteractiveDesktop);
+        var invocation = new Invocation(result, logPath, display) { AnalysisLockWaitMs = gate?.WaitMs, PrivateDesktop = !command.UsesInteractiveDesktop };
         if (result.TimedOut)
         {
             throw new PixCliException(ErrorCodes.PixtoolTimeout,
@@ -148,6 +154,24 @@ public sealed partial class PixtoolRunner
                     "Compare captureDevice and analysisDevice. Replay on the capture GPU/driver, or update the analysis driver to at least the capture driver. Facts that need no replay (event list) still work."),
                 details);
         }
+        if (log.Contains("E_PIX_API_PLAYBACK_FAILED", StringComparison.Ordinal))
+        {
+            string playbackError = LogFact(log, "Exception message: E_PIX_API_PLAYBACK_FAILED") is { } reason
+                ? "E_PIX_API_PLAYBACK_FAILED" + reason : "E_PIX_API_PLAYBACK_FAILED";
+            bool recreating = playbackError.Contains("RecreateD3D12Resources returned", StringComparison.Ordinal);
+            details["playbackError"] = playbackError;
+            details["playbackStage"] = recreating ? "resource_recreation" : "unknown";
+            details["captureDevice"] = LogFact(log, "Capture device: ");
+            details["analysisDevice"] = LogFact(log, "Analysis device: ");
+            throw new PixCliException(ErrorCodes.ReplayFailed, recreating
+                ? "PIX failed to recreate the capture's D3D12 resources (E_PIX_API_PLAYBACK_FAILED)."
+                : "PIX reported E_PIX_API_PLAYBACK_FAILED.",
+                PixCliException.RecoveryAction("inspect_static_facts", "Use gpu.frame-overview, gpu.frame-outline or the stored gpu.screenshot. See playbackError and the capture and analysis devices."), details);
+        }
+        if (output.Contains("Requested Render Target with specified index does not exist", StringComparison.OrdinalIgnoreCase)
+            || output.Contains("PIXTOOL12 - Requested resource with specified Global ID does not exist", StringComparison.OrdinalIgnoreCase))
+            throw new PixCliException(ErrorCodes.TargetUnavailable, "PIX found no bound target for the requested slot at this event.",
+                PixCliException.RecoveryAction("inspect_bindings", "Use gpu.state --sections views at the resolved queue and Global ID."), details);
         if (output.Contains("E_PIX_MISSING_PERFORMANCE_LOGGING_PERMISSIONS", StringComparison.Ordinal))
         {
             throw new PixCliException(ErrorCodes.CounterPermissionMissing,

@@ -83,6 +83,7 @@ public sealed partial class DxDmpRunner
             ["arguments"] = new JsonArray(Arguments.Select(a => (JsonNode)JsonValue.Create(a)!).ToArray()),
             ["exitCode"] = Process.ExitCode,
             ["elapsedMs"] = Process.ElapsedMs,
+            ["cpuBudgetPercent"] = Process.CpuBudgetPercent,
             ["stdoutPath"] = Process.StdoutPath,
             ["stderrPath"] = Process.StderrPath,
             ["stdoutBytes"] = Process.StdoutBytes,
@@ -98,7 +99,7 @@ public sealed partial class DxDmpRunner
         var args = new List<string> { command, dumpPath, "--output", "json", "--quiet" };
         args.AddRange(options);
         string label = $"dxdmp-{++sequence:00}-{command}";
-        var result = BoundedProcess.Run(exePath, args, runDirectory, label, timeout);
+        var result = BoundedProcess.Run(exePath, args, runDirectory, label, timeout, privateDesktop: true);
         var inv = new Invocation(command, args, result);
         Invocations.Add(inv.ToJson());
         var details = new JsonObject { ["invocation"] = inv.ToJson() };

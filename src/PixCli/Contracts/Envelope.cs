@@ -12,6 +12,9 @@ public static class ErrorCodes
     public const string HostNotInstalled = "host.not_installed";
     public const string HostNotAdmitted = "host.not_admitted";
     public const string HostIncomplete = "host.incomplete";
+    public const string HostDesktopUnavailable = "host.desktop_unavailable";
+    public const string HostCpuBudgetUnavailable = "host.cpu_budget_unavailable";
+    public const string TargetUnavailable = "target.unavailable";
     public const string PixtoolMissing = "pixtool.missing";
     public const string PixtoolTimeout = "pixtool.timeout";
     public const string PixtoolFailed = "pixtool.failed";

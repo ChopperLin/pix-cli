@@ -18,15 +18,41 @@ internal sealed class ProcessJob : IDisposable
 
     private readonly IntPtr handle;
 
-    public ProcessJob()
+    internal const int DefaultBackgroundCpuPercent = 25;
+
+    internal static int BackgroundCpuPercent(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return DefaultBackgroundCpuPercent;
+        return int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int percent)
+            && percent is >= 1 and <= 100 ? percent
+            : throw new Contracts.PixCliException(Contracts.ErrorCodes.UsageInvalidArgument, "PIX_CLI_BACKGROUND_CPU_PERCENT must be 1..100.");
+    }
+
+    public ProcessJob(int? cpuPercent = null)
     {
         handle = CreateJobObjectW(IntPtr.Zero, null);
         if (handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObject");
         var info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        int size = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
-        if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, (uint)size))
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "SetInformationJobObject");
+        try
+        {
+            if (cpuPercent is < 100)
+            {
+                info.BasicLimitInformation.LimitFlags |= 0x20; // JOB_OBJECT_LIMIT_PRIORITY_CLASS
+                info.BasicLimitInformation.PriorityClass = (uint)ProcessPriorityClass.BelowNormal;
+                var rate = new CpuRate { Flags = 0x1 | 0x4, Rate = (uint)cpuPercent.Value * 100 }; // ENABLE | HARD_CAP, 1/100 of a percent
+                if (!SetCpuRate(handle, 15, ref rate, (uint)Marshal.SizeOf<CpuRate>()))
+                {
+                    var err = new Win32Exception();
+                    throw new Contracts.PixCliException(Contracts.ErrorCodes.HostCpuBudgetUnavailable,
+                        $"Windows could not apply the {cpuPercent}% job CPU ceiling ({err.NativeErrorCode}): {err.Message}. The tool was not started.");
+                }
+            }
+            int size = Marshal.SizeOf<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>();
+            if (!SetInformationJobObject(handle, JobObjectExtendedLimitInformation, ref info, (uint)size))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "SetInformationJobObject");
+        }
+        catch { CloseHandle(handle); throw; }
     }
 
     public void Assign(Process process)
@@ -91,6 +117,12 @@ internal sealed class ProcessJob : IDisposable
     }
 
     public void Dispose() => CloseHandle(handle);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CpuRate { public uint Flags, Rate; }
+
+    [DllImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
+    private static extern bool SetCpuRate(IntPtr job, int infoClass, ref CpuRate info, uint length);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct JOBOBJECT_BASIC_LIMIT_INFORMATION

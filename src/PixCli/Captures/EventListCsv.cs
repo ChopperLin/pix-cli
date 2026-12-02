@@ -153,7 +153,8 @@ public static class PngInfo
         if (!File.Exists(path))
             throw new PixCliException(ErrorCodes.ArtifactInvalid, $"Expected artifact was not written: {path}");
         var bytes = File.ReadAllBytes(path);
-        if (bytes.Length < 33 || !bytes.AsSpan(0, 8).SequenceEqual(Signature) || Encoding.ASCII.GetString(bytes, 12, 4) != "IHDR")
+        if (bytes.Length < 45 || !bytes.AsSpan(0, 8).SequenceEqual(Signature) || Encoding.ASCII.GetString(bytes, 12, 4) != "IHDR"
+            || !bytes.AsSpan(bytes.Length - 12).SequenceEqual(new byte[] { 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130 }))
             throw new PixCliException(ErrorCodes.ArtifactInvalid, $"Artifact is not a valid PNG: {path}");
         int width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(16, 4));
         int height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(20, 4));

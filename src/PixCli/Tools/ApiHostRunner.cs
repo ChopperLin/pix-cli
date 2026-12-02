@@ -68,12 +68,15 @@ public sealed class ApiHostRunner
 
         // Five arguments (never exactly one: see AGENTS.md rule 13).
         var args = new[] { "--pix-dir", install.InstallDir, "--expect-build", build, "--request", requestPath, "--response", responsePath };
-        var result = BoundedProcess.Run(host, args, runDirectory, label, timeout);
+        bool background = request["op"]?.GetValue<string>() is not ("connection.launch-capture" or "connection.processes");
+        var result = BoundedProcess.Run(host, args, runDirectory, label, timeout, privateDesktop: background);
         // Rule 8 / U15: the host's own WinPixEngineHost.exe must be gone before the CLI returns (bounded wait, then ended).
         var engineTeardown = EngineTeardown.WaitForEngines(result.ProcessId, result.StartedUtc, EngineWaitBound);
         var invocation = new JsonObject
         {
             ["hostProcessId"] = result.ProcessId,
+            ["cpuBudgetPercent"] = result.CpuBudgetPercent,
+            ["desktop"] = background ? "private" : "interactive",
             ["engineTeardown"] = engineTeardown,
             ["host"] = host,
             ["requestPath"] = requestPath,
