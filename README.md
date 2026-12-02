@@ -30,7 +30,7 @@ Operations (no arguments returns the directory; `describe <op>` gives the full c
 | `gpu.events` | PIX API (default) / pixtool | event tree (index, parent, name, Global ID, depth, command list), filters, paging; counters need `--source pixtool` (or use `gpu.counter-values`) |
 | `gpu.event` | PIX API | one event by index or Global ID: marker path and typed API call parameters |
 | `gpu.state` | PIX API | pipeline state at a draw/dispatch: PSO description, root signature, shaders, bound views with registers and resources |
-| `gpu.replay-check` | PIX API | can this machine replay the capture: PIX's incompatibility verdict, capture vs analysis GPU/driver, adapters, start time |
+| `gpu.replay-check` | PIX API | checks analysis startup and reports PIX's compatibility verdict, capture GPU and driver, available adapters and startup time |
 | `gpu.timing` | PIX API | per-event GPU timing from a replay (needs performance-logging permission; without it `pix.counter_permission_missing`) |
 | `gpu.counters` | PIX API | GPU counter catalog on the analysis adapter: id, name, description, data type, groups (starts an analysis; collects nothing) |
 | `gpu.counter-values` | PIX API | per-event values of named GPU counters (D3D pipeline statistics and vendor counters) on one queue; equals pixtool's counter columns |
@@ -119,11 +119,34 @@ pix-cli gpu.export-target --capture C:\caps\frame.wpix --global-id 6 --target rt
 pix-cli timing.events --capture C:\caps\timing.wpix --sort gpu-total --limit 10
 ```
 
+Build the hosts with the .NET 10 SDK. For a portable install, set `$env:PixInstallDir` and `$env:PIX_CLI_PIX_DIR` to the same 2610.28 installation, then run the SDK's `dotnet.exe build PixCli.slnx -c Release`. The CLI and test runner use the x64 .NET 8 runtime.
+
+### Investigate an existing GPU capture
+
+Run `gpu.frame-overview` for queue counts and candidate event keys, then `gpu.frame-outline --queue-id Q --from-global-id A --to-global-id B` for window-local bindings. Exact outlines cache finished blocks. Use `gpu.shader-index` in the same window to group shader stages and PSOs. Use `gpu.resources --width W --height H --format F` for anonymous resources and `gpu.resource-edges --api-object-id ID` for static bindings and copy references. Root DWORDs come from `gpu.root-constants --global-id G`. Use `gpu.shader-access` to inspect static DXIL accesses and `gpu.export-targets` or `gpu.frame-report` to export several images in one chain. [Frame investigation workflow](.agents/skills/pix-gpu-frame/SKILL.md)
+
+Offline PIX tools use a private Windows desktop. Each offline tool job and its descendants share a CPU ceiling of 25% of machine capacity at below-normal priority. Set `PIX_CLI_BACKGROUND_CPU_PERCENT` to 1–99 to adjust the ceiling, or 100 for normal scheduling on a dedicated benchmarking machine. Wall times and CPU-limited replay measurements depend on this setting. GPU and memory use are separate. The CLI keeps its normal JSON output and the active desktop retains keyboard focus. Live capture operations that launch or attach to an application use the interactive desktop. The six tests that open fixture windows or use F11 require `PIX_CLI_INTERACTIVE_TESTS=1` on a dedicated test machine. Ordinary test runs list them as skipped. For corpus regression, run `scripts/verify-gpu-workflow.ps1 -Capture FILE -Targets "6:depth,6:rtv0" -ComparePixels` with event IDs from that capture. The script saves the individual receipts and compares batch exports with independent serial replays. Set `PIX_CLI_REQUIRE_FIXTURES=1` in a release job with a test filter for the rows being admitted. Missing prerequisites then fail the selected tests. `doctor --capture <file>` checks host startup and opens a protected copy with both product hosts.
+
+To investigate an image mismatch without a new replay, run `scripts/compare-target-pixels.ps1 -Left A.png -Right B.png` on existing pixtool exports. It reports the changed pixel count and inclusive bounds at the PNG's decoded bit depth. For a resource-recreation failure involving serialized raytracing structures, the [DXR driver identifier probe](tools/probes/dxr-driver-identifier/README.md) checks the identifiers against a specific adapter and driver.
+
+### Verify replay on the capture machine
+
+Use `fixture-gpu.wpix` and `fixture-rt.wpix` captured on that machine with the same GPU and driver. After building Release, run the following from the repository root with both files in `.local/fixtures`.
+
+```powershell
+$env:PIX_CLI_FIXTURES = (Resolve-Path .local/fixtures).Path
+$env:PIX_CLI_RT_FIXTURES = $env:PIX_CLI_FIXTURES
+$env:PIX_CLI_REQUIRE_FIXTURES = '1'
+dotnet test tests/PixCli.Tests/bin/Release/net8.0-windows/PixCli.Tests.dll --filter 'Category=LocalReplay'
+```
+
+The tests replay known events with default analysis settings. They check color and depth samples against the fixture scene, export both targets, verify the error for an unbound slot and read the expected ray hit and miss colors. Missing fixtures fail this run. For another capture, verify its own event and target with `gpu.resource` or `gpu.export-targets` and inspect the per-target result.
+
 Global options: `--pretty`, `--detail`, `--help`, `--workspace <dir>` (default
 `PIX_CLI_WORKSPACE` or `%LOCALAPPDATA%\pix-cli`), `--pix-dir <dir>` (default `PIX_CLI_PIX_DIR`
 or the newest admitted registered install).
 
-L2 probe (not a product path yet):
+The product L2 host runs build-pinned operations such as `gpu.root-constants`. The lower-level probe is available for development:
 
 ```powershell
 dotnet build .\tools\probes\pix-host-probe -c Release -o .\.local\build\pix-host-probe
