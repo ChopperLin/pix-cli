@@ -147,7 +147,7 @@ public class TimingBatchQFixtureTests
     public void OracleCaptureSeriesEqualPixs()
     {
         string? capture = Extra("oracle-timing.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         const string VirtualAlloc = "44547400794112", HeapAlloc = "44547400794113";   // pid 10372 << 32 | allocator
         var rate = Run("timing.metric-series", "--capture", capture, "--metric", "memory-event-rate", "--allocator", VirtualAlloc, "--limit", "1");
         Assert.Equal(30, rate["total"]!.GetValue<int>());
@@ -168,7 +168,7 @@ public class TimingBatchQFixtureTests
     public void FixtureSeriesEqualPixs()
     {
         string? capture = Fixture("fixture-timing.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var api = Run("timing.metric-series", "--capture", capture, "--metric", "api-object-memory", "--range", "all", "--limit", "500");
         Assert.Equal(14, api["total"]!.GetValue<int>());
         Assert.Equal(1_280_000.0, api["points"]![13]!["value"]!.GetValue<double>());   // = P3SQueryApiObjectMemoryUsageValues
@@ -194,7 +194,7 @@ public class TimingBatchQFixtureTests
             Assert.Equal(0, none["total"]!.GetValue<int>());
         }
         string? capture = Fixture(Path.Combine("timing-q", "fixture-bookmarks.wpix"));
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.bookmarks", "--capture", capture, "--limit", "500");
         var b = d["bookmarks"]!.AsArray();
         Assert.Equal(new long[] { 1, 2, 4, 5, 6, 7 }, b.Select(x => x!["id"]!.GetValue<long>()));   // = MCP pix_get_bookmarks (3 was replaced by 7)
@@ -222,7 +222,7 @@ public class TimingBatchQFixtureTests
     public void ChecklistEqualsPixs()
     {
         string? capture = Fixture("fixture-timing.wpix");
-        if (capture == null || !L2Ready) return;
+        if (capture == null || !L2Ready) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.checklist", "--capture", capture);
         var rules = d["rules"]!.AsArray();
         Assert.Equal(new long[] { 4, 5 }, rules.Select(r => r!["id"]!.GetValue<long>()));
@@ -230,7 +230,7 @@ public class TimingBatchQFixtureTests
         Assert.Equal("passed", rules[0]!["state"]!.GetValue<string>());
         Assert.Equal("no-data", rules[1]!["state"]!.GetValue<string>());
         string? debug = Fixture(Path.Combine("timing-q", "fixture-debug-layer.wpix"));
-        if (debug == null) return;
+        if (debug == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var f = Run("timing.checklist", "--capture", debug)["rules"]!.AsArray();
         Assert.Equal("failed", f[1]!["state"]!.GetValue<string>());
         var v = Assert.Single(f[1]!["violations"]!.AsArray());
@@ -242,7 +242,7 @@ public class TimingBatchQFixtureTests
     public void ExtractRangeWritesOnlyTheRange()
     {
         string? capture = Fixture("fixture-timing.wpix");
-        if (capture == null || !L2Ready) return;
+        if (capture == null || !L2Ready) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string dir = Path.Combine(Path.GetTempPath(), "pix-cli-test-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(dir);
         try

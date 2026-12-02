@@ -9,7 +9,7 @@ public class ShaderSymbolsFixtureTests
     public void ShaderSymbolsMatchFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = L2Fixture.Workspace();
         var d = L2Fixture.Data("gpu.shader-symbols", "--capture", capture, "--workspace", ws);
         var rows = d["shaders"]!["items"]!.AsArray().Select(s =>

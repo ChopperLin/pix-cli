@@ -19,7 +19,7 @@ public class DrPixFixtureTests
     public void ListsExperiments()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = PerfTestSupport.Data("gpu.drpix", "--capture", capture, "--workspace", PerfTestSupport.Workspace(), "--limit", "100");
         Assert.Equal(9, d["experimentTotal"]!.GetValue<int>());
         var items = d["experiments"]!["items"]!.AsArray();
@@ -34,7 +34,7 @@ public class DrPixFixtureTests
     public void ExperimentsMatchTheFixtureFrame()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = PerfTestSupport.Data("gpu.drpix", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--experiments", "Quad Histogram,Vertex/Primitive Efficiency,NonUniformResourceIndex,1x1 Viewport", "--limit", "1");
         var run = d["run"]!;
@@ -87,7 +87,7 @@ public class DrPixFixtureTests
     public void RangeScopesExperimentsToTheDispatch()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = PerfTestSupport.Data("gpu.drpix", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--experiments", "Quad Histogram", "--first-global-id", "2", "--last-global-id", "2", "--limit", "1");
         var r = d["run"]!["results"]!.AsArray().Single()!;

@@ -330,7 +330,7 @@ public class TextureFixtureTests
     public void StatsRenderAndCompareMatchFixtureOracle()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string[] flags = { "--analysis-flags", "ignore-incompatibilities" };
         JsonNode R(params string[] a) => Run(a.Concat(flags).ToArray());
@@ -389,7 +389,7 @@ public class TextureFixtureTests
     public void MarkerWorkCountsFixtureWork()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // OffscreenPass (event 11): clear RT, clear depth, one draw.
         var off = Run("gpu.marker-work", "--capture", capture, "--workspace", ws, "--index", "11", "--expect-name", "OffscreenPass");
@@ -414,7 +414,7 @@ public class TextureFixtureTests
     public void CpuTimelineMatchesFixtureSubmissions()
     {
         string? capture = Ready();
-        if (capture == null || ApiHostRunner.Locate(HostKind.L2) == null) return;
+        if (capture == null || ApiHostRunner.Locate(HostKind.L2) == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var sum = Run("gpu.cpu-timeline", "--capture", capture, "--workspace", ws);
         Assert.Contains(sum["contexts"]!.AsArray(), c => c!["type"]!.GetValue<string>() == "cpu" && c["name"]!.GetValue<string>() == "CPU Timeline");

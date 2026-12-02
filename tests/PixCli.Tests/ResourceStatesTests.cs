@@ -17,7 +17,7 @@ public class ResourceStatesFixtureTests
     public void OffscreenTargetStatesMatchFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.resource-states", "--capture", capture, "--workspace", L2Fixture.Workspace(), "--resource-name", "FixtureOffscreenRT");
         Assert.Equal("full", d["status"]!.GetValue<string>());
         // Created RENDER_TARGET; cleared (4) and drawn (6) as RTV; PresentCopy: barrier to COPY_SOURCE (7), copy (8), barrier back (9).
@@ -36,7 +36,7 @@ public class ResourceStatesFixtureTests
     public void ComputeAndTextureStatesMatchFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = L2Fixture.Workspace();
         var uav = L2Fixture.Data("gpu.resource-states", "--capture", capture, "--workspace", ws, "--resource-name", "FixtureComputeOut");
         // PIX tracks the buffer in COMMON (buffers decay to COMMON between ExecuteCommandLists) and flags the UAV binding as incompatible, as its GUI does.
@@ -54,7 +54,7 @@ public class ResourceStatesFixtureTests
     public void EngineHistoryCoversTheStaticScan()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = L2Fixture.Workspace();
         foreach (string name in new[] { "FixtureOffscreenRT", "FixtureDepth", "FixtureCheckerTex", "FixtureTriangleVB", "FixtureConstants", "FixtureComputeOut", "FixtureBackBuffer1" })
         {

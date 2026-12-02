@@ -38,7 +38,7 @@ public class HeapAndObjectFixtureTests
     public void ObjectInventoryMatchesFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-l2", "gpu.object-inventory", "--capture", capture, "--workspace", ws, "--limit", "100");
         Assert.Equal(17, d["objectCountAll"]!.GetValue<int>());
@@ -77,7 +77,7 @@ public class HeapAndObjectFixtureTests
     public void DescriptorHeapsMatchFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // PIX lists the shader-visible CBV/SRV/UAV heap; the RTV/DSV heaps are not in its list.
         var list = Data("pix-l2", "gpu.descriptor-heaps", "--capture", capture, "--workspace", ws);
@@ -115,7 +115,7 @@ public class HeapAndObjectFixtureTests
     public void HeapsMatchFixture()
     {
         string? capture = Ready(needsL2: false);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // main.cpp creates only committed resources: five on DEFAULT heaps, VB and constants on UPLOAD.
         var d = Data("pix-api", "gpu.heaps", "--capture", capture, "--workspace", ws);
@@ -135,7 +135,7 @@ public class HeapAndObjectFixtureTests
     public void HeapsMatchHeapFixture()
     {
         string? capture = FixtureOracleTests.FixturePath("heap-fixture-gpu.wpix");
-        if (capture == null || ApiHostRunner.Locate() == null) return;
+        if (capture == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var all = Data("pix-api", "gpu.heaps", "--capture", capture, "--workspace", ws);
         var s = all["summary"]!;

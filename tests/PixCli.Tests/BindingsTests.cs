@@ -37,7 +37,7 @@ public class BindingsFixtureTests
     public void DrawBindingsMatchFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.bindings", "--capture", capture, "--workspace", L2Fixture.Workspace(), "--global-id", "6", "--expect-name", "DrawInstanced");
         // PIX lists the binding without a replay on this fixture.
         Assert.False(d["replay"]!["analysisRunning"]!.GetValue<bool>());
@@ -71,7 +71,7 @@ public class BindingsFixtureTests
     public void DispatchBindingsMatchFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.bindings", "--capture", capture, "--workspace", L2Fixture.Workspace(), "--global-id", "2", "--stage", "CS");
         var rows = d["bindPoints"]!["items"]!.AsArray().Select(b => Row(b!)).OrderBy(r => r, StringComparer.Ordinal).ToArray();
         // fixture.hlsl: RWStructuredBuffer computeOut : u0; cbuffer ComputeConstants : b1 (root constant, parameter 3); the PS-only SRV/CBV are not listed for CS.

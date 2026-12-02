@@ -14,7 +14,7 @@ public class CounterValuesFixtureTests
     public void ApiValuesEqualPixtoolAndOracle()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = PerfTestSupport.Workspace();
         var api = PerfTestSupport.DataWithoutGpuDriverErrors("gpu.counter-values", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
         var pixtool = PerfTestSupport.DataWithoutGpuDriverErrors("gpu.events", "--source", "pixtool", "--capture", capture, "--workspace", ws, "--counters", Names, "--limit", "500");
@@ -56,7 +56,7 @@ public class CounterValuesFixtureTests
     public void UnknownCounterIsNamedError()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (root, exit) = PerfTestSupport.Run("gpu.counter-values", "--capture", capture, "--workspace", PerfTestSupport.Workspace(), "--counters", "No Such Counter");
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal("counter.not_found", root["error"]!["code"]!.GetValue<string>());

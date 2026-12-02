@@ -9,7 +9,7 @@ public class HighFrequencyCounterFixtureTests
     public void CatalogHasCountersGroupsAndSets()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = PerfTestSupport.Workspace();
         var counters = PerfTestSupport.Data("gpu.high-frequency-counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false");
         var cat = counters["catalog"]!;
@@ -36,10 +36,10 @@ public class HighFrequencyCounterFixtureTests
     public void CollectionIsBlockedOrReturnsSamples()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (root, exit) = PerfTestSupport.Run("gpu.high-frequency-counters", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--collect", "true", "--counter-sets", "NVIDIA: Unit Throughputs", "--counters", "VRAM Throughput(%)", "--limit", "500");
-        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectCounterData")) return;
+        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectCounterData")) throw new FixtureUnavailableException("Missing PIX counter permissions for CollectCounterData.");
 
         var c = root["data"]!["collection"]!;
         Assert.Equal("collected", c["state"]!.GetValue<string>());
@@ -56,7 +56,7 @@ public class HighFrequencyCounterFixtureTests
     public void UnknownCounterNameIsNamedError()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (root, exit) = PerfTestSupport.Run("gpu.high-frequency-counters", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--collect", "true", "--counters", "No Such Counter(%)");
         Assert.NotEqual(Program.ExitOk, exit);

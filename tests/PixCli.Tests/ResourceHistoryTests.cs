@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using PixCli.Contracts;
 using PixCli.Tools;
 using Xunit;
 
@@ -38,7 +39,7 @@ public class ResourceHistoryFixtureTests
     public void OffscreenTargetHistoryMatchesFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = History(capture, ws, "--resource-name", "FixtureOffscreenRT");
         Assert.Equal(new[]
@@ -64,7 +65,7 @@ public class ResourceHistoryFixtureTests
     public void BuffersAndTexturesReconcileCompletely()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var expected = new Dictionary<string, string[]>
         {
@@ -94,10 +95,36 @@ public class ResourceHistoryFixtureTests
     public void UnknownResourceIsAnError()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (text, exit) = PixRun.Run(new[] { "gpu.resource-history", "--capture", capture, "--workspace", ws, "--api-object-id", "999999" });
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Contains("resource.not_found", text);
+    }
+
+    [Theory]
+    [InlineData("gpu.resource-edges", "9999", ErrorCodes.QueueNotFound)]
+    [InlineData("gpu.resource-history", "9999", ErrorCodes.QueueNotFound)]
+    [InlineData("gpu.resource-edges", "17", ErrorCodes.QueueUnsupported)]
+    public void RejectsInvalidQueueScopes(string operation, string queueId, string expected)
+    {
+        string capture = Ready() ?? throw new FixtureUnavailableException("Required fixture or host unavailable.");
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        var (text, exit) = PixRun.Run(new[] { operation, "--capture", capture, "--workspace", ws, "--api-object-id", "6", "--queue-id", queueId });
+        Assert.Equal(Program.ExitOperationFailed, exit);
+        Assert.Equal(expected, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ValidQueueWithNoMatchingEdgesReturnsAnEmptyPage()
+    {
+        string capture = Ready() ?? throw new FixtureUnavailableException("Required fixture or host unavailable.");
+        var (text, exit) = PixRun.Run(new[] { "gpu.resource-edges", "--capture", capture, "--workspace",
+            Directory.CreateTempSubdirectory("pix-cli-ws-").FullName, "--queue-id", "1", "--api-object-id", "6",
+            "--from-global-id", "99", "--to-global-id", "99" });
+        Assert.Equal(Program.ExitOk, exit);
+        var data = JsonNode.Parse(text)!["data"]!;
+        Assert.Equal(0, data["total"]!.GetValue<int>());
+        Assert.Empty(data["edges"]!.AsArray());
     }
 }

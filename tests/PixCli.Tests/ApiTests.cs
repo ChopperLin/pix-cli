@@ -7,6 +7,18 @@ using Xunit;
 
 namespace PixCli.Tests;
 
+public class ResourceFlagTests
+{
+    [Theory]
+    [InlineData("D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET", true)]
+    [InlineData("D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET", true)]
+    [InlineData("D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS", true)]
+    [InlineData("D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET_OTHER", false)]
+    [InlineData(null, false)]
+    public void MatchesWholeFlagsInPixDescriptions(string? flags, bool expected) =>
+        Assert.Equal(expected, GpuResourcesOperation.HasResourceFlag(flags, "D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET"));
+}
+
 public class ApiCallParseTests
 {
     [Fact]
@@ -39,7 +51,7 @@ public class ApiHostRunnerTests
     {
         PixInstallation install;
         try { install = PixLocator.ResolveAdmitted(null); }
-        catch (PixCliException) { return; } // needs an admitted PIX install
+        catch (PixCliException missing) { throw new FixtureUnavailableException(missing.Message); } // needs an admitted PIX install
         string runDir = Directory.CreateTempSubdirectory("pix-cli-api-").FullName;
         // cmd.exe ignores the arguments, reads the closed stdin and exits 0 without writing a response.
         var runner = new ApiHostRunner(install, runDir, Path.Combine(Environment.SystemDirectory, "cmd.exe"));
@@ -65,10 +77,25 @@ public class ApiFixtureOracleTests
     }
 
     [Fact]
+    public void FailedRequestReplacesPreviousHostProvenance()
+    {
+        string capture = Ready("fixture-gpu.wpix") ?? throw new FixtureUnavailableException("Required fixture or PIX API host unavailable.");
+        var args = PixCli.Cli.ArgParser.Parse(new[] { "gpu.info", "--capture", capture, "--workspace", Directory.CreateTempSubdirectory().FullName });
+        var context = new OperationContext { Args = args };
+        using var run = GpuPixtool.Prepare(context, "gpu.info");
+        GpuApi.Request(context, run, "document", new JsonObject { ["op"] = "gpu.document" });
+        var ex = Assert.Throws<PixCliException>(() => GpuApi.Request(context, run, "bad-queue",
+            new JsonObject { ["op"] = "gpu.queue-events", ["queueId"] = uint.MaxValue }));
+        Assert.Equal(ErrorCodes.QueueNotFound, ex.Code);
+        Assert.Equal("bad-queue.request.json", Path.GetFileName(context.Provenance["apiHost"]!["requestPath"]!.GetValue<string>()));
+        Assert.True(JsonNode.DeepEquals(ex.Details!["invocation"], context.Provenance["apiHost"]));
+    }
+
+    [Fact]
     public void ApiEventsEqualPixtoolEvents()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var api = Run("gpu.events", "--capture", capture, "--workspace", ws, "--limit", "500");
         var tool = Run("gpu.events", "--capture", capture, "--workspace", ws, "--source", "pixtool", "--limit", "500");
@@ -83,7 +110,7 @@ public class ApiFixtureOracleTests
     public void InfoReportsWriterAndQueues()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var info = Run("gpu.info", "--capture", capture, "--workspace", ws);
         Assert.Equal("2026", info["fileFormat"]!.GetValue<string>());
@@ -98,7 +125,7 @@ public class ApiFixtureOracleTests
     public void EventReturnsTypedDrawParameters()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Run("gpu.event", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced");
         Assert.Equal("Frame / OffscreenPass", data["event"]!["path"]!.GetValue<string>());
@@ -118,7 +145,7 @@ public class ApiFixtureOracleTests
     public void ResourcesMatchFixtureOracle()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Run("gpu.resources", "--capture", capture, "--workspace", ws, "--limit", "500");
         var byName = data["resources"]!.AsArray().ToDictionary(r => r!["name"]!.GetValue<string>(), r => r!);
@@ -148,7 +175,7 @@ public class ApiFixtureOracleTests
     public void StateAtDrawMatchesFixtureOracle()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var s = Run("gpu.state", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced");
 
@@ -196,18 +223,28 @@ public class ApiFixtureOracleTests
     public void ReplayCheckReportsPixVerdict()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var ok = Run("gpu.replay-check", "--capture", capture, "--workspace", ws);
         // The fixture is re-captured on this machine, so PIX should accept it as is; on another
         // GPU/driver the verdict is replay.incompatible_device, which is equally a valid answer.
         Assert.Contains(ok["verdict"]!.GetValue<string>(), new[] { "ok", ErrorCodes.ReplayIncompatibleDevice });
         Assert.NotNull(ok["captureEnvironment"]!["driverVersion"]);
+    }
 
+    [Fact]
+    public void ReplayCheckReportsPixVerdictForOlderDriver()
+    {
+        string? capture = Ready("fixture-gpu.wpix");
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string? older = FixtureOracleTests.FixturePath(Path.Combine("drv-610.88", "fixture-gpu.wpix"));
-        if (older == null) return;
+        if (older == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
+        string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
+        string? Driver(string path) => Run("gpu.info", "--capture", path, "--workspace", ws)["driverVersion"]?.GetValue<string>();
+        string? currentDriver = Driver(capture), staleDriver = Driver(older);
+        if (string.IsNullOrWhiteSpace(currentDriver) || string.IsNullOrWhiteSpace(staleDriver) || staleDriver == currentDriver)
+            throw new FixtureUnavailableException("The old-driver replay check requires two captures recorded with distinct driver versions.");
         var stale = Run("gpu.replay-check", "--capture", older, "--workspace", ws);
-        if (stale["captureEnvironment"]!["driverVersion"]!.GetValue<string>() == ok["captureEnvironment"]!["driverVersion"]!.GetValue<string>()) return;
         Assert.False(stale["replayable"]!.GetValue<bool>());
         Assert.Equal(ErrorCodes.ReplayIncompatibleDevice, stale["verdict"]!.GetValue<string>());
         Assert.Contains("different drivers", stale["analysis"]!["notifications"]!["incompatibleDevice"]![0]!.GetValue<string>());
@@ -217,7 +254,7 @@ public class ApiFixtureOracleTests
     public void ResourceContentsMatchFixtureOracle()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string[] flags = { "--analysis-flags", "ignore-incompatibilities" }; // oracle independent of the local driver
         JsonNode R(params string[] a) => Run(a.Concat(flags).ToArray());
@@ -257,7 +294,7 @@ public class ApiFixtureOracleTests
     public void ResourceBatchReadsEqualSingleReadsInOneSession()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // FixtureOffscreenRT 6 after clear GID 4 and after draw GID 6, FixtureCheckerTex 14 at GID 6, FixtureComputeOut 9 after dispatch GID 2.
         var d = Run("gpu.resource-batch", "--capture", capture, "--workspace", ws, "--analysis-flags", "ignore-incompatibilities",
@@ -307,7 +344,7 @@ public class ApiFixtureOracleTests
     public void CpuQueueIsRefusedExplicitly()
     {
         string? capture = Ready("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (text, _) = PixRun.Run(new[] { "gpu.events", "--capture", capture, "--workspace", ws, "--queue-id", "17" });
         Assert.Equal(ErrorCodes.QueueUnsupported, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());

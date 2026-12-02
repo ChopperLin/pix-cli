@@ -138,7 +138,7 @@ public class ModernFixtureTests
     public void EventListsMatchOracle()
     {
         string? capture = Ready(l2: false);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         var direct = Data("gpu.events", "--capture", capture, "--workspace", ws, "--queue-id", "1", "--limit", "200")["events"]!.AsArray();
         Assert.Equal(61, direct.Count);
@@ -164,7 +164,7 @@ public class ModernFixtureTests
     public void FenceEdgesCrossBothQueues()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.fence-edges", "--capture", capture, "--workspace", Ws());
         Assert.Equal(2, d["summary"]!["crossQueueEdges"]!.GetValue<int>());
         Assert.Equal(0, d["summary"]!["unmatchedWaits"]!.GetValue<int>());
@@ -182,7 +182,7 @@ public class ModernFixtureTests
     public void ExecuteIndirectArgumentsDecode()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.indirect-args", "--capture", capture, "--workspace", Ws(), "--global-id", "14", "--expect-name", "ExecuteIndirect");
         Assert.Equal("ModernCommandSignature", d["commandSignature"]!["name"]!.GetValue<string>());
         Assert.Equal(20u, d["commandSignature"]!["byteStride"]!.GetValue<uint>());
@@ -203,7 +203,7 @@ public class ModernFixtureTests
     public void AccessedResourcesRevealBindlessReads()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         static List<(string? Name, uint Heap)> Dynamic(JsonNode d) => d["views"]!["items"]!.AsArray()
             .Where(v => v!["dynamicHeap"]!.GetValue<bool>())
@@ -227,7 +227,7 @@ public class ModernFixtureTests
     public void BindingsAfterGatherShowHeapAndDynamicTableFlags()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         static List<JsonNode> Items(JsonNode d) => d["bindPoints"]!["items"]!.AsArray().Select(b => b!).ToList();
 
@@ -263,7 +263,7 @@ public class ModernFixtureTests
     public void DebuggerTracesEveryStageAsDxil()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         JsonNode Debug(string gid, string stage, string inv)
         {
@@ -305,7 +305,7 @@ public class ModernFixtureTests
     public void DebuggerTracesRayGenAndWorkGraphEntry()
     {
         string? rt = RaytracingFixtureTests.RtFixture("fixture-rt.wpix"), wg = RaytracingFixtureTests.RtFixture("fixture-rt-wg.wpix");
-        if (rt == null || wg == null || ApiHostRunner.Locate(HostKind.L2) == null || ApiHostRunner.Locate() == null) return;
+        if (rt == null || wg == null || ApiHostRunner.Locate(HostKind.L2) == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         string ws = Ws();
         var rg = Data("gpu.shader-debug", "--capture", rt, "--workspace", ws, "--global-id", "6", "--stage", "raygen", "--invocation", "64,138", "--limit", "1");
         Assert.Equal("dxil", rg["ilType"]!.GetValue<string>());
@@ -320,7 +320,7 @@ public class ModernFixtureTests
     public void ShaderOutputMeshAndRefusals()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         var ms = Data("gpu.shader-output", "--capture", capture, "--workspace", ws, "--global-id", "17", "--stage", "MS", "--max-vertices", "64")["outputs"]![0]!;
         Assert.Equal("TRILIST", ms["primitive"]!.GetValue<string>());
@@ -337,7 +337,7 @@ public class ModernFixtureTests
     public void EnhancedBarrierLayoutsInResourceStates()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.resource-states", "--capture", capture, "--workspace", Ws(), "--resource-name", "ModernEnhancedTex");
         var recs = d["records"]!["items"]!.AsArray().Select(r => r!).ToList();
         Assert.Equal(new long[] { 8, 9, 13, 20 }, recs.Select(r => r["globalId"]!.GetValue<long>()).ToArray());
@@ -351,7 +351,7 @@ public class ModernFixtureTests
     public void RenderTargetPixelsMatchOracle()
     {
         string? capture = Ready(l2: false);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.resource", "--capture", capture, "--workspace", Ws(), "--global-id", "19", "--resource-name", "ModernRT",
             "--pixel", "32,32;76,12;116,52;32,96;96,96;150,30;190,30;230,30;32,160;96,160;160,160;224,160;192,240;5,5");
         Assert.Equal(new[]

@@ -80,7 +80,7 @@ public class ShaderExecutionFixtureTests
     public void ComputeThreadTraceWritesTwiceTheThreadId()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-l2", "gpu.shader-debug", "--capture", capture, "--workspace", ws,
             "--global-id", "2", "--expect-name", "Dispatch", "--stage", "cs", "--invocation", "5");
@@ -105,7 +105,7 @@ public class ShaderExecutionFixtureTests
     public void PixelAndVertexTracesMatchFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // Pixel (128,128): white checker texel x tint (1, 0.5, 0.25, 1) = orange (255,127,64,255).
         var ps = Data("pix-l2", "gpu.shader-debug", "--capture", capture, "--workspace", ws,
@@ -130,7 +130,7 @@ public class ShaderExecutionFixtureTests
     public void FixtureComputeHasNoNanOrInf()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-l2", "gpu.shader-exceptions", "--capture", capture, "--workspace", ws,
             "--global-id", "2", "--stage", "cs", "--invocations", "0-63;64", "--limit", "500");
@@ -146,7 +146,7 @@ public class ShaderExecutionFixtureTests
     public void FaultVariantNanAndInfThreadsAreFound()
     {
         string? capture = Ready("fixture-fault.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-l2", "gpu.shader-exceptions", "--capture", capture, "--workspace", ws,
             "--global-id", "2", "--stage", "cs", "--invocations", "0-63", "--state", "nan_or_inf");
@@ -165,7 +165,7 @@ public class ShaderExecutionFixtureTests
     public void ShaderStatsInvocationCountsMatchFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         static Dictionary<string, long> Counts(JsonNode d) => d["invocationCounts"]!["counters"]!.AsArray()
             .ToDictionary(c => c!["name"]!.GetValue<string>(), c => c!["value"]!.GetValue<long>());

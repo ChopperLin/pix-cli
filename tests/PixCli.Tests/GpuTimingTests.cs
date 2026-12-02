@@ -17,10 +17,10 @@ public class GpuTimingFixtureTests
     public void TimingEqualsPixtoolTimingColumns()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = PerfTestSupport.Workspace();
         var (root, exit) = PerfTestSupport.Run("gpu.timing", "--capture", capture, "--workspace", ws, "--limit", "500");
-        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectTiming")) return;
+        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectTiming")) throw new FixtureUnavailableException("Missing PIX counter permissions for CollectTiming.");
         Assert.True(root["warnings"]?.AsArray().All(w => w?["code"]?.GetValue<string>() != "gpu.driver_errors_during_run") ?? true, root.ToJsonString());
 
         var d = root["data"]!;

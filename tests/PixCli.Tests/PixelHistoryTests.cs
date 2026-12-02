@@ -24,7 +24,7 @@ public class PixelHistoryFixtureTests
     public void OffscreenTargetHistoryMatchesFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (root, exit) = Run("gpu.pixel-history", "--capture", capture, "--workspace", ws,
             "--resource-name", "FixtureOffscreenRT", "--pixel", "128,128;5,5;256,0");
@@ -58,7 +58,7 @@ public class PixelHistoryFixtureTests
     public void BufferIsRefusedExplicitly()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (root, exit) = Run("gpu.pixel-history", "--capture", capture, "--workspace", ws, "--resource-name", "FixtureComputeOut", "--pixel", "0,0");
         Assert.NotEqual(Program.ExitOk, exit);

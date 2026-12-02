@@ -97,7 +97,7 @@ public class RaytracingFixtureTests
     public void ShaderTablesMatchFixture()
     {
         string? capture = Ready("fixture-rt.wpix", l2: false);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-api", "gpu.shader-tables", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DispatchRays");
         Assert.Equal("D3D12_PROGRAM_TYPE_RAYTRACING_PIPELINE", d["programType"]!.GetValue<string>());
@@ -137,7 +137,7 @@ public class RaytracingFixtureTests
     public void AccelerationStructureMatchesFixture()
     {
         string? capture = Ready("fixture-rt.wpix", l2: true);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // At DispatchRays the bound TLAS is found without naming it.
         var d = Data("pix-l2", "gpu.acceleration-structure", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DispatchRays");
@@ -171,7 +171,7 @@ public class RaytracingFixtureTests
     public void DxrInvocationsMatchFixture()
     {
         string? capture = Ready("fixture-rt.wpix", l2: true);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // 256 x 256 rays: two triangles of 2,048 pixels each hit, the rest miss.
         var d = Data("pix-l2", "gpu.dxr-invocations", "--capture", capture, "--workspace", ws, "--global-id", "6", "--ray-index", "64,138");
@@ -200,7 +200,7 @@ public class RaytracingFixtureTests
     public void WorkGraphMatchesFixture()
     {
         string? capture = Ready("fixture-rt-wg.wpix", l2: true);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("pix-l2", "gpu.work-graph", "--capture", capture, "--workspace", ws, "--global-id", "8", "--expect-name", "DispatchGraph");
         Assert.Equal("D3D12_PROGRAM_TYPE_WORK_GRAPH", d["program"]!["programType"]!.GetValue<string>());

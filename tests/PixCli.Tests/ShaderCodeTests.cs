@@ -84,7 +84,7 @@ public class ShaderCodeFixtureTests
     public void ComputeShaderIlMatchesFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.shader-disassembly", "--capture", capture, "--workspace", L2Fixture.Workspace(),
             "--global-id", "2", "--expect-name", "Dispatch", "--limit", "500");
         var s = Assert.Single(d["shaders"]!.AsArray())!;
@@ -111,7 +111,7 @@ public class ShaderCodeFixtureTests
     public void DebuggerRunsToBreakpointAndStepsBack()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.shader-debugger", "--capture", capture, "--workspace", L2Fixture.Workspace(),
             "--global-id", "2", "--expect-name", "Dispatch", "--stage", "cs", "--invocation", "5",
             "--break-offsets", "136", "--break-lines", "47", "--evaluate", "r0.x", "--reverse-steps", "2", "--run-back", "true");
@@ -146,7 +146,7 @@ public class ShaderCodeFixtureTests
     public void BufferFormatsDecodeFixtureBuffers()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = L2Fixture.Workspace();
         var all = L2Fixture.Data("gpu.buffer-format", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced");
         var cbv = all["buffers"]!["items"]!.AsArray().First(b => b!["stage"]!.GetValue<string>() == "PS" && b["binding"]!.GetValue<string>() == "CONSTANT")!;

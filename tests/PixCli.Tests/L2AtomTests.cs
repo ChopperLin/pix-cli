@@ -30,7 +30,7 @@ public class L2AtomFixtureTests
     public void ShaderReferencesMatchFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("gpu.shader-references", "--capture", capture, "--workspace", ws);
         Assert.Equal(3, d["shaderTotal"]!.GetValue<int>());
@@ -47,7 +47,7 @@ public class L2AtomFixtureTests
     public void PsoUsageMatchesFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("gpu.pso-usage", "--capture", capture, "--workspace", ws, "--global-id", "6");
         Assert.Equal("FixtureTrianglePSO", d["resolvedFrom"]!["psoName"]!.GetValue<string>());
@@ -67,7 +67,7 @@ public class L2AtomFixtureTests
     public void WarningsMatchFixture()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var stat = Data("gpu.warnings", "--capture", capture, "--workspace", ws, "--group", "static-analysis");
         var clear = stat["warnings"]!["items"]!.AsArray().Single(w => w!["idName"]!.GetValue<string>() == "PIX_TITLE_WARNING_ID_INEFFICIENT_CLEAR_COLORS")!;
@@ -91,7 +91,7 @@ public class L2AtomFixtureTests
     public void DriverReportedIsAnswerOrExplicitUnsupported()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // Observed on an RTX 5080: E_NOTIMPL. Another adapter may implement it; either way the state is explicit.
         var (text, exit) = PixRun.Run(new[] { "gpu.warnings", "--capture", capture, "--workspace", ws, "--group", "driver-reported" });
@@ -103,7 +103,7 @@ public class L2AtomFixtureTests
     public void MeshMatchesFixtureTriangle()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var d = Data("gpu.mesh", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced");
         var input = d["input"]!;
@@ -123,7 +123,7 @@ public class L2AtomFixtureTests
     public void NameMismatchIsRefusedBeforeReplay()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (text, exit) = PixRun.Run(new[] { "gpu.shader-output", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "Dispatch" });
         Assert.NotEqual(Program.ExitOk, exit);

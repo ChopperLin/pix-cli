@@ -25,11 +25,6 @@ public class ShaderFixtureOracleTests
     private static string? Capture()
     {
         string? p = FixtureOracleTests.FixturePath("fixture-gpu.wpix");
-        if (p == null)
-        {
-            const string fallback = @"E:\Code\pix-cli\.local\fixtures\fixture-gpu.wpix";
-            p = File.Exists(fallback) ? fallback : null;
-        }
         return p != null && ApiHostRunner.Locate() != null ? p : null;
     }
 
@@ -47,7 +42,7 @@ public class ShaderFixtureOracleTests
     {
         string? capture = Capture();
         string? hlsl = RepoFile("fixtures", "d3d12-fixture", "fixture.hlsl");
-        if (capture == null || hlsl == null) return;
+        if (capture == null || hlsl == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // Ignore PIX's driver-compatibility verdict so the oracle does not depend on the local driver.
         var data = Run("gpu.shader", "--capture", capture, "--workspace", ws, "--global-id", "6", "--expect-name", "DrawInstanced",
@@ -77,7 +72,7 @@ public class ShaderFixtureOracleTests
     public void DispatchHasComputeShader()
     {
         string? capture = Capture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Run("gpu.shader", "--capture", capture, "--workspace", ws, "--global-id", "2", "--stage", "compute", "--code", "source",
                        "--analysis-flags", "ignore-incompatibilities");
@@ -93,7 +88,7 @@ public class ShaderFixtureOracleTests
     public void StaticPathAndMarkersAreExplicit()
     {
         string? capture = Capture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Run("gpu.shader", "--capture", capture, "--workspace", ws, "--global-id", "6", "--replay", "false");
         Assert.Equal("static", data["path"]!.GetValue<string>());

@@ -119,7 +119,7 @@ public class BatchWFixtureTests
     public void PixelHistoryBatchEqualsSingleCallsAndKeepsItemErrors()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var a = Data("gpu.pixel-history", "--capture", capture, "--workspace", ws, "--api-object-id", "6", "--pixel", "128,128;5,5");
         var b = Data("gpu.pixel-history", "--capture", capture, "--workspace", ws, "--api-object-id", "7", "--pixel", "128,128");
@@ -140,7 +140,7 @@ public class BatchWFixtureTests
     public void ShaderDebugBatchEqualsSingleAndStepsPageFromTheArtifact()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var single = Data("gpu.shader-debug", "--capture", capture, "--workspace", ws, "--global-id", "2", "--stage", "cs", "--invocation", "5", "--limit", "500");
         var batch = Data("gpu.shader-debug-batch", "--capture", capture, "--workspace", ws, "--global-id", "2", "--stage", "cs", "--invocations", "5;100;6", "--limit", "500");
@@ -176,7 +176,7 @@ public class BatchWFixtureTests
     public void OrientationOfThePresentedTargetIsIdentityAndScreenOriginIsExplicit()
     {
         string? capture = Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         // FixtureOffscreenRT is copied to the back buffer as is (main.cpp PresentCopy): no flip expected.
         var o = Data("gpu.orientation", "--capture", capture, "--workspace", ws, "--global-id", "6", "--api-object-id", "6");

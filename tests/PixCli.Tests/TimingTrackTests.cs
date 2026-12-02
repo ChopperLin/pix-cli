@@ -110,7 +110,7 @@ public class TimingTrackFixtureTests
     public void ContextSwitchesOfMainThreadMatchPixOracle()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.context-switches", "--capture", capture, "--thread", MainThread.ToString(), "--range", "all", "--limit", "3");
         Assert.Equal(1112, d["total"]!.GetValue<int>());
         var s = d["switches"]!.AsArray();
@@ -142,7 +142,7 @@ public class TimingTrackFixtureTests
     public void ThreadLanesOfTitleProcessAgreeWithSwitchList()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var lanes = Run("timing.context-switches", "--capture", capture, "--view", "threads", "--range", "all", "--limit", "100");
         Assert.Equal(31176, lanes["pid"]!.GetValue<long>());
         var main = lanes["threads"]!.AsArray().Single(t => t!["procThreadId"]!.GetValue<long>() == MainThread)!;
@@ -157,7 +157,7 @@ public class TimingTrackFixtureTests
     public void SamplesOfMainThreadMatchPixOracleAndReportSymbolState()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.samples", "--capture", capture, "--thread", MainThread.ToString(), "--range", "all", "--stacks", "true", "--limit", "5");
         Assert.Equal(129, d["total"]!.GetValue<int>());
         Assert.Equal(128, d["withStack"]!.GetValue<int>());
@@ -183,7 +183,7 @@ public class TimingTrackFixtureTests
     public void FileIoAndMemoryNotRecordedAreNotEmpty()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var io = Run("timing.file-io", "--capture", capture);
         Assert.Equal("not-recorded", io["state"]!.GetValue<string>());
         Assert.Null(io["total"]);
@@ -197,7 +197,7 @@ public class TimingTrackFixtureTests
     public void WrappersOnlyJoinAtomFacts()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var events = Run("timing.events", "--capture", capture, "--limit", "100")["events"]!.AsArray();
         var frame = events.Single(e => e!["name"]!.GetValue<string>() == "CpuFrame")!["cpu"]!;
 
@@ -235,7 +235,7 @@ public class TimingTrackFixtureTests
     public void UnknownThreadIsAnExplicitError()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (text, _) = PixRun.Run(new[] { "timing.context-switches", "--capture", capture, "--tid", "999999999" });
         Assert.Equal(ErrorCodes.TimingThreadNotFound, JsonNode.Parse(text)!["error"]!["code"]!.GetValue<string>());
     }
@@ -245,7 +245,7 @@ public class TimingTrackFixtureTests
     {
         // fixtures/timing-oracle/timing_oracle.py: per round write 65536 @0, read 4096 @8192, read 512 @60000 on oracle-io.bin.
         string? capture = Extra("oracle-timing.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var devices = Run("timing.file-io", "--capture", capture);
         Assert.Equal("recorded", devices["state"]!.GetValue<string>());
         Assert.Equal(218, devices["devices"]!.AsArray().Single(d => d!["name"]!.GetValue<string>() == "E:")!["titleOpCount"]!.GetValue<long>());
@@ -272,7 +272,7 @@ public class TimingTrackFixtureTests
     {
         // Per round: VirtualAlloc 1 MiB + VirtualFree, HeapAlloc 12345 and 777 + HeapFree (private heap).
         string? capture = Extra("oracle-timing.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var allocs = Run("timing.memory", "--capture", capture);
         var kinds = allocs["allocators"]!.AsArray().Select(a => a!["kind"]!.GetValue<string>()).ToList();
         Assert.Equal(new[] { "VirtualAlloc", "HeapAlloc" }, kinds);
@@ -296,7 +296,7 @@ public class TimingTrackFixtureTests
     public void ResolveSymbolsWritesACopyAndTreeShowsFixtureFunctions()
     {
         string? capture = Extra("fixture-timing-full.wpix");   // RelWithDebInfo fixture with its PDB at the recorded path
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string sha = CaptureFile.Identify(capture).Sha256;
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outPath = Path.Combine(ws, "symbolised.wpix");
@@ -326,10 +326,11 @@ public class TimingTrackFixtureTests
     [Fact]
     public void TimingCaptureTakesANewCaptureOfTheFixture()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? fixtures = Environment.GetEnvironmentVariable("PIX_CLI_FIXTURES");
-        if (fixtures is not { Length: > 0 }) return;
+        if (fixtures is not { Length: > 0 }) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string exe = Path.GetFullPath(Path.Combine(fixtures, "..", "build", "d3d12-fixture", "Release", "d3d12-fixture.exe"));
-        if (!File.Exists(exe)) return;
+        if (!File.Exists(exe)) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outPath = Path.Combine(ws, "x3.wpix");
         var d = Run("timing.capture", "--exe", exe, "--env", "FIXTURE_SECONDS=15", "--out", outPath, "--duration-ms", "1000", "--workspace", ws);

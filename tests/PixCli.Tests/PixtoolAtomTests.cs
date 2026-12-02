@@ -9,6 +9,28 @@ namespace PixCli.Tests;
 /// <summary>G0.4-G0.7 pixtool atoms: log parsing, usage contracts, and fixture oracles.</summary>
 public class PixtoolAtomTests
 {
+    [Fact]
+    public void UnderlyingPlaybackFailurePrecedesAnUnavailableTarget()
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName;
+        string log = Path.Combine(dir, "pixtool.log"), stdout = Path.Combine(dir, "stdout.txt"), stderr = Path.Combine(dir, "stderr.txt");
+        File.WriteAllText(log, "Replay failed. Exception message: E_PIX_API_PLAYBACK_FAILED - RecreateD3D12Resources returned 0x8ABC006D");
+        File.WriteAllText(stdout, "PIXTOOL12 - Requested resource with specified Global ID does not exist");
+        File.WriteAllText(stderr, "");
+        var proc = new BoundedProcessResult(12, false, 1, stdout, stderr, 0, 0, false, false, "", "", Array.Empty<string>());
+        var invocation = new PixtoolRunner.Invocation(proc, log, Array.Empty<string>());
+        var ex = Assert.Throws<PixCliException>(() => PixtoolRunner.EnsureSucceeded(invocation));
+        Assert.Equal(ErrorCodes.ReplayFailed, ex.Code);
+        Assert.Contains("RecreateD3D12Resources", ex.Details!["playbackError"]!.GetValue<string>());
+        Assert.Equal("resource_recreation", ex.Details["playbackStage"]!.GetValue<string>());
+        File.WriteAllText(log, "Exception message: E_PIX_API_PLAYBACK_FAILED - playback stopped");
+        ex = Assert.Throws<PixCliException>(() => PixtoolRunner.EnsureSucceeded(invocation));
+        Assert.Equal("unknown", ex.Details!["playbackStage"]!.GetValue<string>());
+        File.WriteAllText(log, "");
+        ex = Assert.Throws<PixCliException>(() => PixtoolRunner.EnsureSucceeded(invocation));
+        Assert.Equal(ErrorCodes.TargetUnavailable, ex.Code);
+    }
+
     // Verbatim tail of a 2610.28 run-debug-layer log on the d3d12 fixture (RTX 5080, driver 32.0.16.1742).
     private const string DebugLayerLog =
         "  0.9: Getting title warnings\r\n" +
@@ -119,7 +141,7 @@ public class PixtoolAtomTests
     public void DebugLayerReportsVerdictWithoutMessages()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Data("gpu.debug-layer", "--capture", capture, "--workspace", ws);
         Assert.Contains(data["verdict"]!.GetValue<string>(), new[] { "passed", "failed" });
@@ -132,7 +154,7 @@ public class PixtoolAtomTests
     public void RecaptureRegionYieldsCaptureWithRangeWorkItems()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string sha = CaptureFile.Identify(capture).Sha256;
         string outPath = Path.Combine(ws, "region.wpix");
@@ -179,7 +201,7 @@ public class PixtoolAtomTests
     public void ReplayCpuTimingIsExplicitWhenEngineDirectoryIsReadOnly()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (json, exit) = Invoke("gpu.replay-cpu-timing", "--capture", capture, "--workspace", ws);
         if (exit == Program.ExitOk) return; // elevated: the install directory was writable
@@ -192,7 +214,7 @@ public class PixtoolAtomTests
     {
         string? capture = Fixture();
         string? pix = WritablePix();
-        if (capture == null || pix == null) return;
+        if (capture == null || pix == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Data("gpu.replay-cpu-timing", "--capture", capture, "--workspace", ws, "--pix-dir", pix, "--playbacks", "2", "--limit", "100");
         Assert.Equal(2, data["playbacks"]!.GetValue<int>());
@@ -213,7 +235,7 @@ public class PixtoolAtomTests
     public void ExportCppWritesProjectAndPagesFiles()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outDir = Path.Combine(ws, "cpp");
         var data = Data("gpu.export-cpp", "--capture", capture, "--workspace", ws, "--out", outDir, "--limit", "5");

@@ -102,7 +102,7 @@ public class TimingBatchTFixtureTests
     public void HotPathOfACpuFrameEqualsPix()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var ex = Run("timing.executions", "--capture", capture, "--event-id", "1", "--side", "cpu", "--range", "all", "--limit", "2");
         Assert.Equal(10001, ex["executions"]![1]!["executionRowId"]!.GetValue<long>());
         var d = Run("timing.hot-path", "--capture", capture, "--execution", "10001", "--event-name", "CpuFrame");
@@ -122,7 +122,7 @@ public class TimingBatchTFixtureTests
     public void NormalizedExecutionEqualsPixsMetric()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var s = Run("timing.normalization", "--capture", capture, "--limit", "1");
         Assert.Equal("available", s["normalization"]!["state"]!.GetValue<string>());
         Assert.Equal("homogeneous-frequency", s["normalization"]!["model"]!.GetValue<string>());
@@ -151,7 +151,7 @@ public class TimingBatchTFixtureTests
     public void CompareSignificanceEqualsPixsWelchTest()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.compare", "--capture", capture, "--begin-ns", "0", "--end-ns", "1500000000", "--other-begin-ns", "1500000000", "--other-end-ns", "3000000000", "--limit", "50");
         var row = d["events"]!.AsArray().Single(r => r!["name"]!.GetValue<string>() == "CpuFrame")!;
         var s = row["significance"]!["cpu"]!;
@@ -169,7 +169,7 @@ public class TimingBatchTFixtureTests
     public void CompareFunctionsJoinsTheSampleTreesOfBothWindows()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.compare", "--capture", capture, "--section", "functions", "--begin-ns", "0", "--end-ns", "1500000000",
             "--other-begin-ns", "1500000000", "--other-end-ns", "3000000000", "--limit", "500");
         var rows = d["functions"]!.AsArray();

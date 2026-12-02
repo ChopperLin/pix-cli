@@ -113,7 +113,7 @@ public class TimingAnalysisFixtureTests
     public void EventStacksOfSamplesEqualPixSampleEnclosingEvent()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.event-stacks", "--capture", capture, "--thread", MainThread.ToString(), "--range", "all", "--limit", "2");
         Assert.Equal(129, d["total"]!.GetValue<int>());
         Assert.Equal(129, d["pixAttribution"]!["equal"]!.GetValue<long>());     // PIX
@@ -135,7 +135,7 @@ public class TimingAnalysisFixtureTests
     public void CpuUsageMatchesPixCoreThreadRuns()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var cores = Run("timing.cpu-usage", "--capture", capture, "--limit", "32")["cores"]!.AsArray();
         Assert.Equal(32, cores.Count);
         var c0 = cores[0]!;   // PIX (P3SQueryCoreThreadRuns, reliable range)
@@ -157,7 +157,7 @@ public class TimingAnalysisFixtureTests
     public void WaitsOfMainThreadAgreeWithItsSwitches()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.waits", "--capture", capture, "--thread", MainThread.ToString(), "--range", "all", "--view", "reasons");
         Assert.Equal(556, d["stallsInWindow"]!.GetValue<int>());          // = switch-ins (timing.context-switches)
         Assert.Equal(1, d["openAtWindowEnd"]!.GetValue<long>());          // 556 switch-outs, the last one never resumed
@@ -174,7 +174,7 @@ public class TimingAnalysisFixtureTests
     public void EventPivotExclusiveIsInclusiveMinusChildren()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var rows = Run("timing.event-pivot", "--capture", capture, "--range", "all")["events"]!.AsArray().ToDictionary(r => r!["name"]!.GetValue<string>(), r => r!);
         Assert.Equal(5, rows.Count);
         var frame = rows["CpuFrame"];
@@ -195,7 +195,7 @@ public class TimingAnalysisFixtureTests
     public void AllocationsPairAsPixPairs()
     {
         string? capture = Extra("fixture-timing-full.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         // PIX (P3SAnalyzeMemoryAllocations, P3SQueryCpuMemoryLeakSizeRange, P3SQueryMemoryEventsInAllocatorEx) for pid 1884.
         var heap = Run("timing.allocations", "--capture", capture, "--kind", "HeapAlloc", "--range", "all", "--view", "summary")["summary"]!;
         Assert.Equal(31052, heap["allocations"]!["count"]!.GetValue<int>());
@@ -229,7 +229,7 @@ public class TimingAnalysisFixtureTests
     public void FullFixtureEventFactsMatchPix()
     {
         string? capture = Extra("fixture-timing-full.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var s = Run("timing.event-stacks", "--capture", capture, "--tid", "13908", "--range", "all", "--limit", "1");
         Assert.Equal(335, s["pixAttribution"]!["equal"]!.GetValue<long>());   // PIX: every sample
         var mem = Run("timing.event-stacks", "--capture", capture, "--tid", "13908", "--range", "all", "--for", "memory", "--limit", "1");
@@ -245,7 +245,7 @@ public class TimingAnalysisFixtureTests
     public void SymbolisedCallGraphFunctionAndWaitsShowTheFixtureProgram()
     {
         string? capture = Extra("fixture-timing-full.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string sym = Path.Combine(ws, "sym.wpix");
         Run("timing.resolve-symbols", "--capture", capture, "--out", sym, "--workspace", ws, "--limit", "1");

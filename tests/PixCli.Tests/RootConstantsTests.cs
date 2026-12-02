@@ -9,7 +9,7 @@ public class RootConstantsFixtureTests
     public void DispatchRootConstantIsTwo()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = L2Fixture.Workspace();
         var d = L2Fixture.Data("gpu.root-constants", "--capture", capture, "--workspace", ws, "--global-id", "2", "--expect-name", "Dispatch");
         var rc = Assert.Single(d["rootConstants"]!.AsArray())!;

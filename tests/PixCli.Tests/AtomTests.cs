@@ -174,14 +174,14 @@ public class FixtureOracleTests
         if (Environment.GetEnvironmentVariable("PIX_CLI_FIXTURES") is { Length: > 0 } root)
         {
             string e = Path.Combine(root, name);
-            return File.Exists(e) ? e : null;
+            return File.Exists(e) ? e : throw new FixtureUnavailableException($"Missing fixture: {e}");
         }
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
             if (File.Exists(Path.Combine(dir.FullName, "PixCli.slnx")))
             {
                 string p = Path.Combine(dir.FullName, ".local", "fixtures", name);
-                return File.Exists(p) ? p : null;
+                return File.Exists(p) ? p : throw new FixtureUnavailableException($"Missing fixture: {p}");
             }
         }
         return null;
@@ -199,7 +199,7 @@ public class FixtureOracleTests
     public void GpuEventsMatchFixtureOracle()
     {
         string? capture = Fixture("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
 
         var work = Run("gpu.events", "--capture", capture, "--workspace", ws, "--has-global-id", "true", "--limit", "100");
@@ -217,7 +217,7 @@ public class FixtureOracleTests
     public void ExportTargetResolvesDrawAndWritesPng()
     {
         string? capture = Fixture("fixture-gpu.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var data = Run("gpu.export-target", "--capture", capture, "--workspace", ws, "--global-id", "6");
         Assert.Equal("DrawInstanced", data["event"]!["name"]!.GetValue<string>());
@@ -231,7 +231,7 @@ public class FixtureOracleTests
     {
         // The same fixture captured with PIX 2505.30 (GFXB layout). 2610.28 refuses it until migrated.
         string? legacy = Fixture(Path.Combine("pix-2505.30", "fixture-gpu.wpix"));
-        if (legacy == null) return;
+        if (legacy == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string sha = CaptureFile.Identify(legacy).Sha256;
 
@@ -252,7 +252,7 @@ public class FixtureOracleTests
     public void TimingEventsMatchFixtureMarkers()
     {
         string? capture = Fixture("fixture-timing.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var data = Run("timing.events", "--capture", capture, "--limit", "100");
         var byName = data["events"]!.AsArray().ToDictionary(e => e!["name"]!.GetValue<string>(), e => e!);
         foreach (var cpu in new[] { "CpuFrame", "RecordComputePass", "RecordOffscreenPass", "RecordPresentCopy", "Present" })

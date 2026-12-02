@@ -10,7 +10,7 @@ public class D3DStateFixtureTests
     public void DrawStateMatchesFixture()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.d3d-state", "--capture", capture, "--workspace", L2Fixture.Workspace(), "--global-id", "6", "--limit", "500");
         var byPath = d["elements"]!["items"]!.AsArray().GroupBy(e => e!["path"]!.GetValue<string>()).ToDictionary(g => g.Key, g => g.First()!);
         string V(string path) => byPath[path]["value"]!.ToString();
@@ -45,7 +45,7 @@ public class D3DStateFixtureTests
     public void ComparisonWithTheDispatchFindsTheGraphicsSetup()
     {
         string? capture = L2Fixture.Ready();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = L2Fixture.Data("gpu.d3d-state", "--capture", capture, "--workspace", L2Fixture.Workspace(), "--global-id", "6", "--previous-global-id", "2",
             "--path-prefix", "Viewports", "--changed-only", "true");
         Assert.Equal(2, d["comparedWith"]!["globalId"]!.GetValue<int>());

@@ -31,8 +31,9 @@ public class AcquisitionFixtureTests
     [Fact]
     public void ProcessListShowsTheRunningFixture()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? exe = FixtureExe();
-        if (exe == null || ApiHostRunner.Locate() == null) return;
+        if (exe == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false };
         psi.Environment["FIXTURE_SECONDS"] = "20";
         // The fixture renders for up to 20 s: hold the machine-wide analysis lock so it never runs
@@ -58,8 +59,9 @@ public class AcquisitionFixtureTests
     [Fact]
     public void LaunchAndCaptureMatchesFixtureOracle()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? exe = FixtureExe();
-        if (exe == null || ApiHostRunner.Locate() == null) return;
+        if (exe == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outDir = Directory.CreateTempSubdirectory("pix-cli-acq-").FullName;
         string out1 = Path.Combine(outDir, "one.wpix");
@@ -85,8 +87,8 @@ public class SystemMonitorTests
     [Fact]
     public void MetricsAndCatalogAreReported()
     {
-        if (ApiHostRunner.Locate() == null) return;
-        try { PixCli.Host.PixLocator.ResolveAdmitted(null); } catch (PixCliException) { return; }
+        if (ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
+        try { PixCli.Host.PixLocator.ResolveAdmitted(null); } catch (PixCliException ex) { throw new FixtureUnavailableException(ex.Message); }
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (text, exit) = PixRun.Run(new[] { "system.monitor", "--workspace", ws, "--sample-ms", "200", "--limit", "500" });
         Assert.True(exit == Program.ExitOk, text);

@@ -53,7 +53,7 @@ public class AmdAdapterTests
     [Fact]
     public void DriverGivesComputeIsaWithoutMappingsOrResourceUses()
     {
-        if (Ready("fixture-gpu.wpix", l2: true) is not var (capture, amd)) return;
+        if (Ready("fixture-gpu.wpix", l2: true) is not var (capture, amd)) throw new FixtureUnavailableException("Required fixture, host or AMD adapter unavailable.");
         var d = Data("gpu.shader-disassembly", "--capture", capture, "--workspace", Ws(), "--global-id", "2", "--expect-name", "Dispatch",
             "--adapter-id", amd, "--analysis-flags", "ignore-incompatibilities", "--text", "isa", "--limit", "500");
         var session = d["session"]!;
@@ -81,7 +81,7 @@ public class AmdAdapterTests
     [Fact]
     public void DriverGivesDxilIsaPerPipelineAndNoneForTheMeshPipeline()
     {
-        if (Ready(Path.Combine("modern", "fixture-modern.wpix"), l2: true) is not var (capture, amd)) return;
+        if (Ready(Path.Combine("modern", "fixture-modern.wpix"), l2: true) is not var (capture, amd)) throw new FixtureUnavailableException("Required fixture, host or AMD adapter unavailable.");
         string ws = Ws();
         var bindless = Data("gpu.shader-disassembly", "--capture", capture, "--workspace", ws, "--global-id", "10", "--stage", "ps",
             "--adapter-id", amd, "--analysis-flags", "ignore-incompatibilities", "--text", "none");
@@ -107,7 +107,7 @@ public class AmdAdapterTests
     [Fact]
     public void UnknownAdapterIdIsRefusedByTheL2Host()
     {
-        if (Ready("fixture-gpu.wpix", l2: true) is not var (capture, _)) return;
+        if (Ready("fixture-gpu.wpix", l2: true) is not var (capture, _)) throw new FixtureUnavailableException("Required fixture, host or AMD adapter unavailable.");
         var (root, exit) = Run("gpu.shader-disassembly", "--capture", capture, "--workspace", Ws(), "--global-id", "2", "--adapter-id", "1", "--text", "none");
         Assert.NotEqual(Program.ExitOk, exit);
         Assert.Equal(ErrorCodes.UsageInvalidArgument, root["error"]!["code"]!.GetValue<string>());
@@ -117,7 +117,7 @@ public class AmdAdapterTests
     [Fact]
     public void PluginFeaturesAreUnsupportedButPixFeaturesWork()
     {
-        if (Ready("fixture-gpu.wpix", l2: false) is not var (capture, amd)) return;
+        if (Ready("fixture-gpu.wpix", l2: false) is not var (capture, amd)) throw new FixtureUnavailableException("Required fixture, host or AMD adapter unavailable.");
         string ws = Ws();
         string[] onAmd = { "--adapter-id", amd, "--analysis-flags", "ignore-incompatibilities" };
 

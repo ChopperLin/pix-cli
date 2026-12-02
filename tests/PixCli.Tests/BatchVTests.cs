@@ -355,7 +355,7 @@ public class BatchVFixtureTests
     public void EventsSubtreeMatchesFixtureTree()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         // fixture main.cpp: Frame (2) > ComputePass (4) > Dispatch (GID 2), ResourceBarrier (GID 3).
         var d = Run("gpu.events", "--capture", capture, "--workspace", ws, "--subtree", "4", "--has-global-id", "true");
@@ -373,7 +373,7 @@ public class BatchVFixtureTests
     public void ResourceHistoryGlobalIdRange()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("gpu.resource-history", "--capture", capture, "--workspace", Ws(), "--resource-name", "FixtureOffscreenRT", "--from-global-id", "7", "--to-global-id", "8");
         Assert.Equal(new[] { 7, 8 }, d["usages"]!["items"]!.AsArray().Select(u => u!["globalId"]!.GetValue<int>()));
         Assert.Equal(4, d["globalIdRange"]!["usagesAll"]!.GetValue<int>());
@@ -384,7 +384,7 @@ public class BatchVFixtureTests
     public void MarkerWorkFlagsRangesWithoutShaderWork()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         // PresentCopy (24): 2 barriers + CopyResource, no draw / dispatch.
         var d = Run("gpu.marker-work", "--capture", capture, "--workspace", ws, "--index", "24", "--expect-name", "PresentCopy");
@@ -403,7 +403,7 @@ public class BatchVFixtureTests
     public void MatchPairsTheRaytracingFixtureWithTheWorkGraphVariant()
     {
         string? a = Gpu("fixture-rt.wpix"), b = Gpu("fixture-rt-wg.wpix");
-        if (a == null || b == null) return;
+        if (a == null || b == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string ws = Ws();
         var s = Run("gpu.match", "--a", a, "--b", b, "--workspace", ws);
         Assert.Equal(0, s["workItems"]!["only-a"]!.GetValue<int>());
@@ -425,7 +425,7 @@ public class BatchVFixtureTests
     public void MatchPairsPsosOfTheFaultVariant()
     {
         string? a = Gpu(), b = Gpu("fixture-fault.wpix");
-        if (a == null || b == null) return;
+        if (a == null || b == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var p = Run("gpu.match", "--a", a, "--b", b, "--workspace", Ws(), "--view", "psos");
         Assert.Equal(2, p["total"]!.GetValue<int>());
         Assert.All(p["items"]!.AsArray(), i => Assert.Equal("paired", i!["status"]!.GetValue<string>()));

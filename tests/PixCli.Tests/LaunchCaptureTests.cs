@@ -45,8 +45,9 @@ public class LaunchCaptureFixtureTests
     [Fact]
     public void TimedCapturesWaitForTheDelayAndMatchTheOracle()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? exe = FixtureExe();
-        if (exe == null || ApiHostRunner.Locate() == null) return;
+        if (exe == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outDir = Path.Combine(Directory.CreateTempSubdirectory("pix-cli-acq-").FullName, "caps");
         var d = Data("acquire.launch-capture", "--workspace", ws, "--exe", exe, "--setenv", "FIXTURE_SECONDS=30",
@@ -95,8 +96,9 @@ public class LaunchCaptureFixtureTests
     [Fact]
     public async Task KeyPressDeliversACapture()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? exe = FixtureExe();
-        if (exe == null || ApiHostRunner.Locate() == null) return;
+        if (exe == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string outPath = Path.Combine(Directory.CreateTempSubdirectory("pix-cli-acq-").FullName, "key.wpix");
         var run = Task.Run(() => PixRun.Run(new[] { "acquire.launch-capture", "--workspace", ws, "--exe", exe, "--setenv", "FIXTURE_SECONDS=40",
@@ -119,7 +121,7 @@ public class LaunchCaptureFixtureTests
             keybd_event(0x7A, 0x57, 2, UIntPtr.Zero);
         }
         var (text, exit) = await run;
-        if (!focused) return; // inconclusive: no keyboard focus (the run ends with acquire.key_not_pressed)
+        if (!focused) throw new FixtureUnavailableException("Fixture window did not receive keyboard focus.");
         Assert.True(exit == Program.ExitOk, text);
         var d = JsonNode.Parse(text)!["data"]!;
         Assert.Equal("key", d["mode"]!.GetValue<string>());
@@ -131,8 +133,9 @@ public class LaunchCaptureFixtureTests
     [Fact]
     public async Task TriggerFileTakesOneCapturePerAppearance()
     {
+        FixtureUnavailableException.RequireInteractiveDesktop();
         string? exe = FixtureExe();
-        if (exe == null || ApiHostRunner.Locate() == null) return;
+        if (exe == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         string dir = Directory.CreateTempSubdirectory("pix-cli-acq-").FullName;
         string trigger = Path.Combine(dir, "go.trigger"), outDir = Path.Combine(dir, "caps");
@@ -157,7 +160,7 @@ public class LaunchCaptureFixtureTests
     public void TriggerFileThatAlreadyExistsIsRefused()
     {
         string? exe = FixtureExe();
-        if (exe == null) return;
+        if (exe == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string dir = Directory.CreateTempSubdirectory("pix-cli-acq-").FullName;
         string trigger = Path.Combine(dir, "go.trigger");
         File.WriteAllText(trigger, "");
@@ -173,7 +176,7 @@ public class LaunchCaptureFixtureTests
     public void BadArgumentsAreUsageErrors(string name, string value)
     {
         string? exe = FixtureExe();
-        if (exe == null) return;
+        if (exe == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string outPath = Path.Combine(Directory.CreateTempSubdirectory("pix-cli-acq-").FullName, "x.wpix");
         var (text, exit) = PixRun.Run(new[] { "acquire.launch-capture", "--exe", exe, name, value, "--out", outPath });
         Assert.NotEqual(Program.ExitOk, exit);
@@ -185,7 +188,7 @@ public class LaunchCaptureFixtureTests
     public void KeyModeTakesNoDelay()
     {
         string? exe = FixtureExe();
-        if (exe == null) return;
+        if (exe == null) throw new FixtureUnavailableException("Required fixture executable or host unavailable.");
         string outPath = Path.Combine(Directory.CreateTempSubdirectory("pix-cli-acq-").FullName, "x.wpix");
         var (text, exit) = PixRun.Run(new[] { "acquire.launch-capture", "--exe", exe, "--capture-key", "F11", "--delay-seconds", "5", "--out", outPath });
         Assert.NotEqual(Program.ExitOk, exit);

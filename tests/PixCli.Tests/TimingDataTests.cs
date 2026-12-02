@@ -88,7 +88,7 @@ public class TimingDataFixtureTests
     public void HealthReportsMetadataAndDroppedData()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.health", "--capture", capture);
         var meta = d["metadata"]!.AsArray().ToDictionary(m => m!["name"]!.GetValue<string>(), m => m!["value"]);
         Assert.Equal("d3d12-fixture.exe", meta["Target Process Name"]!.GetValue<string>());
@@ -124,7 +124,7 @@ public class TimingDataFixtureTests
     public void InventoryListsProcessesThreadsAndCores()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var procs = Run("timing.inventory", "--capture", capture, "--name-contains", "d3d12-fixture");
         var title = procs["processes"]!.AsArray().Single(p => p!["isTitle"]!.GetValue<bool>())!;
         Assert.Equal(31176, title["pid"]!.GetValue<long>());
@@ -151,7 +151,7 @@ public class TimingDataFixtureTests
     public void MarkersAreTheCpuRecordsOfGpuEvents()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var names = Run("timing.markers", "--capture", capture)["markers"]!.AsArray();
         Assert.Equal(new[] { "Frame", "ComputePass", "OffscreenPass", "PresentCopy", "$END GPU EVENT" }, names.Select(n => n!["name"]!.GetValue<string>()));
         Assert.All(names.Take(4), n =>
@@ -180,7 +180,7 @@ public class TimingDataFixtureTests
     public void GpuWorkMatchesTheFixtureFrame()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var queues = Run("timing.gpu-work", "--capture", capture)["queues"]!.AsArray();
         var q = queues.Single(x => x!["name"]?.GetValue<string>() == "FixtureDirectQueue")!;
         Assert.Equal("Direct", q["type"]!.GetValue<string>());
@@ -219,7 +219,7 @@ public class TimingDataFixtureTests
     public void CpuGpuLinksPairEveryGpuExecutionWithItsCpuMarkers()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var execs = All("executions", "timing.cpu-gpu-links", "--capture", capture, "--range", "all");
         Assert.Equal(1836, execs.Count);                                          // 459 frames x 4 GPU events = P3S
         Assert.All(execs, e =>
@@ -249,7 +249,7 @@ public class TimingDataFixtureTests
     public void CustomDataHoldsVSyncAndNoGpuFrames()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var t = Run("timing.custom-data", "--capture", capture)["types"]!.AsArray().Single()!;
         Assert.Equal("MonitorLane", t["typeDefinition"]!.GetValue<string>());
         Assert.Equal("Monitor #1", t["displayName"]!.GetValue<string>());
@@ -270,7 +270,7 @@ public class TimingDataFixtureTests
     public void ApiObjectsAreTheFixtureResources()
     {
         string? capture = Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var objs = Run("timing.api-objects", "--capture", capture, "--range", "all", "--limit", "100")["objects"]!.AsArray();
         Assert.Equal(17, objs.Count);                                             // = MCP tc_query_api_objects, record for record
         JsonNode Named(string n) => objs.Single(o => o!["names"]!.AsArray().Any(x => x!.GetValue<string>() == n))!;
@@ -304,7 +304,7 @@ public class TimingDataFixtureTests
     public void FullCaptureMatchesMatrixCounts()
     {
         string? capture = Extra("fixture-timing-full.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         Assert.Equal(4272, Run("timing.cpu-gpu-links", "--capture", capture, "--view", "links", "--range", "all", "--limit", "1")["total"]!.GetValue<int>());
         Assert.Equal(541, Run("timing.custom-data", "--capture", capture, "--view", "markers", "--range", "all", "--limit", "1")["total"]!.GetValue<int>());
         Assert.Equal(534, Run("timing.gpu-work", "--capture", capture, "--view", "executions", "--range", "all", "--limit", "1")["total"]!.GetValue<int>());
@@ -323,7 +323,7 @@ public class TimingDataFixtureTests
     public void CaptureWithoutD3DHasEmptyGpuFamilies()
     {
         string? capture = Extra("oracle-timing.wpix");   // python.exe: GPU timing recorded, no D3D12 work
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         Assert.Equal(0, Run("timing.markers", "--capture", capture)["total"]!.GetValue<int>());
         Assert.Equal(0, Run("timing.gpu-work", "--capture", capture, "--view", "executions", "--range", "all")["total"]!.GetValue<int>());
         Assert.Equal(0, Run("timing.cpu-gpu-links", "--capture", capture, "--range", "all")["total"]!.GetValue<int>());

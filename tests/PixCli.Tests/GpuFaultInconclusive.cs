@@ -148,6 +148,12 @@ internal sealed class GpuFaultMessageBus : IMessageBus
     public bool QueueMessage(IMessageSinkMessage message)
     {
         if (message is ITestStarting) ledger.Clear();
+        if (message is ITestFailed unavailable && unavailable.ExceptionTypes is [var type] && type == typeof(FixtureUnavailableException).FullName)
+        {
+            if (Environment.GetEnvironmentVariable("PIX_CLI_REQUIRE_FIXTURES") == "1") return inner.QueueMessage(message);
+            Converted++;
+            return inner.QueueMessage(new TestSkipped(unavailable.Test, unavailable.Messages[0]));
+        }
         if (message is ITestFailed failed && GpuFaultClassifier.Classify(ledger.Snapshot()) is { } evidence)
         {
             Converted++;

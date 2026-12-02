@@ -9,7 +9,7 @@ public class OccupancyFixtureTests
     public void CatalogListsTypesAndStages()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = PerfTestSupport.Data("gpu.occupancy", "--capture", capture, "--workspace", PerfTestSupport.Workspace(), "--collect", "false");
         var types = d["catalog"]!["types"]!.AsArray();
         var type = Assert.Single(types)!;
@@ -25,7 +25,7 @@ public class OccupancyFixtureTests
     public void WithoutGpuPluginsTheCatalogIsUnsupportedByAdapter()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (root, exit) = PerfTestSupport.Run("gpu.occupancy", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--collect", "false", "--analysis-flags", "disable-gpu-plugins");
         Assert.NotEqual(Program.ExitOk, exit);
@@ -37,10 +37,10 @@ public class OccupancyFixtureTests
     public void CollectionIsBlockedOrReturnsSeriesForDraw()
     {
         string? capture = PerfTestSupport.Fixture();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (root, exit) = PerfTestSupport.Run("gpu.occupancy", "--capture", capture, "--workspace", PerfTestSupport.Workspace(),
             "--global-id", "6", "--expect-name", "DrawInstanced", "--limit", "500");
-        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectOccupancy")) return;
+        if (PerfTestSupport.IsPermissionBlocked(root, exit, "CollectOccupancy")) throw new FixtureUnavailableException("Missing PIX counter permissions for CollectOccupancy.");
 
         var c = root["data"]!["collection"]!;
         Assert.Equal("collected", c["state"]!.GetValue<string>());

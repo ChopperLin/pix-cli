@@ -15,7 +15,7 @@ public class CounterCatalogFixtureTests
     public void CatalogEqualsPixtoolAndPipelineStatistics()
     {
         string? capture = FixtureOracleTests.FixturePath("fixture-gpu.wpix");
-        if (capture == null || ApiHostRunner.Locate() == null) return;
+        if (capture == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         string ws = Directory.CreateTempSubdirectory("pix-cli-ws-").FullName;
         var (text, exit) = PixRun.Run(new[] { "gpu.counters", "--capture", capture, "--workspace", ws, "--limit", "500", "--descriptions", "false" });
         Assert.True(exit == Program.ExitOk, text);

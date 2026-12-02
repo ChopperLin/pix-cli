@@ -107,7 +107,7 @@ public class DumpSectionTests
     [Fact]
     public void TruncatedDumpIsCaptureInvalid()
     {
-        try { PixLocator.ResolveAdmitted(null); } catch (PixCliException) { return; }
+        try { PixLocator.ResolveAdmitted(null); } catch (PixCliException ex) { throw new FixtureUnavailableException(ex.Message); }
         string dir = Directory.CreateTempSubdirectory("pix-cli-r-").FullName;
         string path = Path.Combine(dir, "x.dxdmp");
         File.WriteAllBytes(path, new byte[] { 0x6D, 0x44, 0x70, 0x47, 1, 0, 0, 0 }.Concat(new byte[200]).ToArray());
@@ -121,7 +121,7 @@ public class DumpSectionTests
     [Fact]
     public void GpuCaptureIsRefusedAsWrongKind()
     {
-        try { PixLocator.ResolveAdmitted(null); } catch (PixCliException) { return; }
+        try { PixLocator.ResolveAdmitted(null); } catch (PixCliException ex) { throw new FixtureUnavailableException(ex.Message); }
         string dir = Directory.CreateTempSubdirectory("pix-cli-r-").FullName;
         string path = Path.Combine(dir, "x.wpix");
         File.WriteAllBytes(path, "GFXA\0\0\0\0GFXB"u8.ToArray());
@@ -191,7 +191,7 @@ public class DumpFixtureTests
     public void SummaryIsTheHangBucketAndClassifiesEverySection()
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (d, env) = Run("dump.summary", "--dump", dump, "--workspace", Ws());
         Assert.Equal(Sha, d["dumpKey"]!["sha256"]!.GetValue<string>());
         Assert.Equal(9592, d["dumpKey"]!["bytes"]!.GetValue<long>());
@@ -230,7 +230,7 @@ public class DumpFixtureTests
     public void SectionsWithoutDataAreNotEmptyLists(string op, string itemsName, string state)
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (d, _) = Run(op, "--dump", dump, "--workspace", Ws());
         Assert.Equal(state, d["state"]!.GetValue<string>());
         Assert.Equal(state, d["section"]!["state"]!.GetValue<string>());
@@ -245,7 +245,7 @@ public class DumpFixtureTests
     public void DredGpuStateShaderAndBlobExtractionAreAbsent()
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (dred, _) = Run("dump.dred", "--dump", dump, "--workspace", Ws());
         Assert.Equal("absent", dred["state"]!.GetValue<string>());
         Assert.Null(dred["autoBreadcrumbs"]);
@@ -276,7 +276,7 @@ public class DumpFixtureTests
     public void ResourcesCarryTheFixtureNamesAndResolveAnAddress()
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (d, _) = Run("dump.resources", "--dump", dump, "--workspace", Ws(), "--limit", "50");
         Assert.Equal("present", d["state"]!.GetValue<string>());
         Assert.Equal(12, d["total"]!.GetValue<int>());
@@ -309,7 +309,7 @@ public class DumpFixtureTests
     public void ApiObjectsPageAndCarryTheFixtureNames()
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (d, _) = Run("dump.api-objects", "--dump", dump, "--workspace", Ws(), "--limit", "500");
         Assert.Equal(68, d["total"]!.GetValue<int>());
         var objs = d["objects"]!.AsArray().Select(o => o!.AsObject()).ToList();
@@ -333,7 +333,7 @@ public class DumpFixtureTests
     public void FileDetailsAndJournal()
     {
         string? dump = Dump();
-        if (dump == null) return;
+        if (dump == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var (d, _) = Run("dump.file-details", "--dump", dump, "--workspace", Ws());
         Assert.Equal("28b44803-e4b2-11f1-8c6a-acf23c2614c0", d["file"]!["dumpGuid"]!.GetValue<string>());
         Assert.False(d["file"]!.AsObject().ContainsKey("filePath"));
@@ -359,7 +359,7 @@ public class DumpFixtureTests
     public void PixApiDocumentAgreesWithDxDmp()
     {
         string? dump = Dump();
-        if (dump == null || ApiHostRunner.Locate() == null) return;
+        if (dump == null || ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         var install = PixLocator.ResolveAdmitted(null);
         string runDir = Ws();
         string copy = Path.Combine(runDir, "oracle.dxdmp");

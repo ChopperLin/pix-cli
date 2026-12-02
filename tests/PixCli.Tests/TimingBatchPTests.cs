@@ -112,7 +112,7 @@ public class TimingBatchPFixtureTests
     public void PageFaultsMatchPixAndTheScript()
     {
         string? capture = Capture("pagefaults.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var all = Run("timing.page-faults", "--capture", capture, "--view", "summary", "--process", "all", "--range", "all");
         Assert.Equal(8170, all["faults"]!.GetValue<long>());                       // = P3S QueryPageFaultsInThread over every thread
         var byType = ByType(all["byType"]);
@@ -151,7 +151,7 @@ public class TimingBatchPFixtureTests
     public void CustomAllocatorEventsMatchPixAndTheScript()
     {
         string? capture = Capture("pixalloc.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Run("timing.memory", "--capture", capture);
         Assert.Equal("recorded", d["recording"]!["customAllocators"]!["state"]!.GetValue<string>());
         var allocators = d["allocators"]!.AsArray();
@@ -186,7 +186,7 @@ public class TimingBatchPFixtureTests
         Assert.Equal(73728, unfreed.Sum(x => x["size"]!.GetValue<long>()));
 
         string? other = Capture("pagefaults.wpix");
-        if (other == null) return;
+        if (other == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var absent = Run("timing.memory", "--capture", other);
         Assert.Equal("not-recorded", absent["state"]!.GetValue<string>());
         Assert.Equal("unknown", absent["recording"]!["customAllocators"]!["state"]!.GetValue<string>());
@@ -196,7 +196,7 @@ public class TimingBatchPFixtureTests
     public void ResidencyReportsStoredAndNotStoredFamilies()
     {
         string? residency = Capture("residency.wpix"), pressure = Capture("pressure.wpix");
-        if (residency == null || pressure == null) return;
+        if (residency == null || pressure == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         // 16 rounds of Evict / MakeResident / EnqueueMakeResident / SetResidencyPriority on 8 objects: PIX stores none (P3S *Stored false).
         foreach (var view in new[] { "operations", "demotions", "migrations", "usage-samples", "snapshots" })
             Assert.Equal("not-stored", Run("timing.gpu-residency", "--capture", residency, "--view", view)["state"]!.GetValue<string>());
@@ -214,7 +214,7 @@ public class TimingBatchPFixtureTests
         Assert.Equal("not-stored", Run("timing.gpu-residency", "--capture", pressure, "--view", "migrations")["state"]!.GetValue<string>());
 
         string? ds = Capture("directstorage-ds14.wpix");
-        if (ds == null) return;
+        if (ds == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var dsOps = Run("timing.gpu-residency", "--capture", ds, "--range", "all")["operations"]!.AsArray();
         Assert.Equal(3, dsOps.Count);                                              // DirectStorage's own command allocators
         Assert.All(dsOps, o => Assert.Equal("CommandAllocator", o!["objectType"]!.GetValue<string>()));
@@ -226,7 +226,7 @@ public class TimingBatchPFixtureTests
     public void DirectStorageMatchesPixAndTheScript(string name, long titlePid)
     {
         string? capture = Capture(name);
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var q = Run("timing.directstorage", "--capture", capture);
         var queues = q["queues"]!.AsArray();
         Assert.Equal(4, queues.Count);                                             // = P3S QueryDS14QueueInfos and MCP tc_query_ds14_queues

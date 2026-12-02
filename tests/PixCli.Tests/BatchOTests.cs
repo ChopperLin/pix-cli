@@ -158,7 +158,7 @@ public class BatchOFixtureTests
     [Fact]
     public void D3DSettingsListEveryDocumentedSetting()
     {
-        if (ApiHostRunner.Locate() == null) return;
+        if (ApiHostRunner.Locate() == null) throw new FixtureUnavailableException("Required fixture or product host unavailable.");
         var d = Data("acquire.d3d-settings", "--workspace", Ws());
         Assert.Equal(10, d["debugLayer"]!.AsArray().Count);
         Assert.Equal(9, d["device"]!.AsArray().Count);
@@ -173,7 +173,7 @@ public class BatchOFixtureTests
     public void ScreenshotPrimaryPlaneMatchesTheBackBuffer()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.screenshot-planes", "--capture", capture, "--workspace", Ws(), "--png", "true");
         var planes = d["planes"]!.AsArray();
         var primary = planes[0]!;
@@ -190,7 +190,7 @@ public class BatchOFixtureTests
     public void RootSignatureHlslEqualsTheFixtureRootSignature()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.root-signature-hlsl", "--capture", capture, "--workspace", Ws(), "--global-id", "6", "--expect-name", "DrawInstanced");
         Assert.Equal("FixtureRootSignature", d["resolvedFrom"]!["rootSignatureName"]!.GetValue<string>());
         string define = d["define"]!["hlsl"]!.GetValue<string>();
@@ -204,7 +204,7 @@ public class BatchOFixtureTests
     public void PowerStatesStartAtStablePowerState()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var local = Data("gpu.power-states", "--workspace", Ws());
         Assert.NotEmpty(local["adapters"]!.AsArray());
         var d = Data("gpu.power-states", "--capture", capture, "--workspace", Ws());
@@ -218,7 +218,7 @@ public class BatchOFixtureTests
     public void WorkGraphNodeCpuInputIsTheEntryRecord()
     {
         string? capture = ApiHostRunner.Locate() == null ? null : RaytracingFixtureTests.RtFixture("fixture-rt-wg.wpix");
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var d = Data("gpu.work-graph-inputs", "--capture", capture, "--workspace", Ws(), "--global-id", "8", "--expect-name", "DispatchGraph");
         var input = Assert.Single(d["nodeCpuInputs"]!.AsArray())!;
         Assert.Equal("present", input["state"]!.GetValue<string>());
@@ -231,7 +231,7 @@ public class BatchOFixtureTests
     public void DdsOfTheCheckerTextureHoldsTheOraclePattern()
     {
         string? capture = Gpu();
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         string outPath = Path.Combine(Ws(), "checker.dds");
         var d = Data("gpu.export-dds", "--capture", capture, "--workspace", Ws(), "--global-id", "6", "--api-object-id", "14", "--out", outPath);
         Assert.Equal(1, d["subresourceCount"]!.GetValue<int>());
@@ -251,7 +251,7 @@ public class BatchOFixtureTests
     public void ShaderAnalysisCompilesTheModernPsoForRdna4()
     {
         string? capture = ApiHostRunner.Locate() == null ? null : FixtureOracleTests.FixturePath(Path.Combine("modern", "fixture-modern.wpix"));
-        if (capture == null) return;
+        if (capture == null) throw new FixtureUnavailableException("Required fixture or host unavailable.");
         var list = Data("gpu.shader-analysis", "--capture", capture, "--workspace", Ws(), "--global-id", "10", "--limit", "5");
         Assert.True(list["adapters"]!["total"]!.GetValue<int>() > 0);
         Assert.Equal("not_requested", list["compilations"]!["state"]!.GetValue<string>());
