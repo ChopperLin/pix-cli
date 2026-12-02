@@ -12,24 +12,40 @@ namespace PixCli.Operations;
 /// </summary>
 internal sealed class GpuResourceHistoryOperation : IOperation
 {
-    public OperationSpec Spec { get; } = new(
-        "gpu.resource-history",
-        "GPU work items that use one resource: barriers, copies and other calls naming it, and draws/dispatches binding it (view type, stage, register), reconciled against PIX's own binding list. No replay.",
-        "atom", "writesLocalArtifacts", GpuApi.Source,
-        new[]
+    public GpuResourceHistoryOperation(bool edges = false)
+    {
+        Edges = edges;
+        var parameters = new List<ParameterSpec>
         {
             GpuPixtool.Capture,
-            new ParameterSpec("api-object-id", "int", false, "Resource id (gpu.resources / gpu.state). One of --api-object-id / --resource-name."),
-            new ParameterSpec("resource-name", "string", false, "Exact debug name; must identify exactly one resource."),
-            new ParameterSpec("queue-id", "int", false, "Only this PIX API queue (from gpu.info). Default: every GPU queue."),
-            new ParameterSpec("include-pix-bindings", "bool", false, "Also return PIX's raw per-view binding list.", "false"),
-            new ParameterSpec("from-global-id", "int", false, "Only usages with Global ID >= this (inclusive). The reconciliation stays over the whole resource."),
-            new ParameterSpec("to-global-id", "int", false, "Only usages with Global ID <= this (inclusive)."),
+            new("api-object-id", "int", false, "Resource id (gpu.resources / gpu.state). One of --api-object-id / --resource-name."),
+            new("resource-name", "string", false, "Exact debug name; must identify exactly one resource."),
+            new("queue-id", "int", false, "Only this PIX API queue (from gpu.info). Default: every GPU queue."),
+        };
+        if (!edges)
+            parameters.Add(new("include-pix-bindings", "bool", false, "Also return PIX's raw per-view binding list.", "false"));
+        parameters.AddRange(new[]
+        {
+            new ParameterSpec("from-global-id", "int", false, edges
+                ? "Only edges with Global ID >= this (inclusive)."
+                : "Only usages with Global ID >= this (inclusive). The reconciliation stays over the whole resource."),
+            new ParameterSpec("to-global-id", "int", false, edges
+                ? "Only edges with Global ID <= this (inclusive)."
+                : "Only usages with Global ID <= this (inclusive)."),
             Page.CursorParameter,
             Page.LimitParameter,
             GpuPixtool.Timeout,
-        },
-        new[] { "G3.5" });
+        });
+        Spec = new(
+            edges ? "gpu.resource-edges" : "gpu.resource-history",
+            edges ? "Static evidence linking one resource to events in the selected range. Each edge includes its view or API parameter, role and evidence class. No replay." : "GPU work items that use one resource: barriers, copies and other calls naming it, and draws/dispatches binding it (view type, stage, register), reconciled against PIX's own binding list. No replay.",
+            "atom", "writesLocalArtifacts", GpuApi.Source,
+            parameters,
+            new[] { "G3.5" });
+    }
+
+    private bool Edges { get; }
+    public OperationSpec Spec { get; }
 
     public JsonNode Execute(OperationContext context)
     {
@@ -52,9 +68,56 @@ internal sealed class GpuResourceHistoryOperation : IOperation
 
         var request = new JsonObject { ["op"] = "gpu.resource-history", ["apiObjectId"] = resourceId };
         if (queueId != null) request["queueId"] = queueId.Value;
+        if (Edges)
+        {
+            request["edgesOnly"] = true;
+            request["fromGlobalId"] = fromGid;
+            request["toGlobalId"] = toGid;
+        }
         var data = GpuApi.Request(context, run, "resource-history", request);
 
         var allUsages = data["usages"]!.AsArray().Select(u => u!).ToList();
+        if (Edges)
+        {
+            var edges = new List<JsonObject>();
+            foreach (var usage in allUsages)
+            {
+                JsonObject Edge(string evidence, string role, JsonNode fact) => new()
+                {
+                    ["queueId"] = usage["queueId"]!.DeepClone(), ["index"] = usage["index"]!.DeepClone(),
+                    ["globalId"] = usage["globalId"]!.DeepClone(), ["call"] = usage["name"]!.DeepClone(),
+                    ["apiObjectId"] = resourceId, ["evidence"] = evidence, ["role"] = role, ["fact"] = fact.DeepClone(),
+                };
+                foreach (var view in usage["boundViews"]?.AsArray() ?? new JsonArray())
+                {
+                    string role = view!["viewType"]!.GetValue<string>() switch
+                    {
+                        "PIX_RESOURCE_RENDER_TARGET_VIEW" or "PIX_RESOURCE_DEPTH_STENCIL_VIEW" => "output_candidate",
+                        "PIX_RESOURCE_SHADER_RESOURCE_VIEW" or "PIX_RESOURCE_CONSTANT_BUFFER_VIEW" => "input_candidate",
+                        "PIX_RESOURCE_UNORDERED_ACCESS_VIEW" => "read_or_write_candidate",
+                        _ => "unknown",
+                    };
+                    edges.Add(Edge("static_binding", role, view));
+                }
+                foreach (var parameter in usage["apiParameters"]?.AsArray() ?? new JsonArray())
+                {
+                    string call = GpuMarkerWorkOperation.CallName(usage["name"]!.GetValue<string>());
+                    string path = parameter!["parameter"]?.GetValue<string>() ?? "";
+                    bool copy = call.StartsWith("Copy", StringComparison.Ordinal) || call.StartsWith("ResolveSubresource", StringComparison.Ordinal);
+                    bool transition = call is "Barrier" or "ResourceBarrier" && (path.Contains("Transition/") || parameter["context"]?["Type"]?.ToString()?.Contains("TRANSITION") == true);
+                    edges.Add(Edge(copy ? "copy" : transition ? "state_transition" : "api_parameter",
+                        !copy ? "reference" : path.Contains("Dst", StringComparison.OrdinalIgnoreCase) ? "destination"
+                        : path.Contains("Src", StringComparison.OrdinalIgnoreCase) ? "source" : "unknown", parameter));
+                }
+            }
+            var edgePage = page.Apply(edges, e => e, "edges");
+            edgePage["resource"] = data["resource"]!.DeepClone();
+            edgePage["scope"] = data["scope"]!.DeepClone();
+            edgePage["fromGlobalId"] = fromGid;
+            edgePage["toGlobalId"] = toGid;
+            edgePage["dynamicAccess"] = "not_collected";
+            return edgePage;
+        }
         var usages = InRange(allUsages, fromGid, toGid);
         var result = new JsonObject
         {

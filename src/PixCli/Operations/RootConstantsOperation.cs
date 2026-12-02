@@ -24,7 +24,7 @@ internal sealed class GpuRootConstantsOperation : IOperation
         new[]
         {
             GpuPixtool.Capture, GlobalIdTarget.GlobalId, GlobalIdTarget.ExpectName,
-            new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
+            GpuL2.Flags,
             GpuPixtool.Timeout,
         },
         new[] { "G2.12" });
@@ -53,7 +53,7 @@ internal sealed class GpuRootConstantsOperation : IOperation
         };
     }
 
-    private static JsonObject Row(JsonObject c)
+    internal static JsonObject Row(JsonObject c)
     {
         var b = c["binding"]!.AsObject();
         var rs = b["rootSignatureSource"] as JsonObject;

@@ -9,6 +9,7 @@ namespace PixCli.Operations;
 internal static class GpuL2
 {
     public const string Source = "pix-l2";
+    public static readonly ParameterSpec Flags = new("analysis-flags", "list", false, "Only ignore-incompatibilities.");
 
     public static void Label(OperationContext context, string request)
     {
@@ -52,6 +53,7 @@ internal static class GpuL2
             ["ignoreIncompatibilities"] = ignoreIncompatibilities,
             ["items"] = new JsonArray(items.Select(i => (JsonNode)i.DeepClone()).ToArray()),
         };
+        AdapterId(context, request);
         var data = Request(context, run, label, request);
         var driverEvents = context.Provenance["l2Host"]?["gpuDriverEvents"] as JsonObject ?? new JsonObject();
         var hostItems = data["items"]!.AsArray();
@@ -118,12 +120,13 @@ internal static class GpuL2
     /// <summary>Global ID → event on its GPU queue, from the PIX API event lists (cached per capture).</summary>
     public static Dictionary<long, List<JsonObject>> GlobalIdIndex(OperationContext context, GpuPixtool.Run run)
     {
-        var doc = GpuApi.Request(context, run, "document", new JsonObject { ["op"] = "gpu.document" });
+        var doc = GpuApiInventory.Load(context, run, "gpu.document");
         var map = new Dictionary<long, List<JsonObject>>();
-        foreach (var q in doc["queues"]!.AsArray())
+        var queues = doc["queues"]!.AsArray().Where(q => q!["type"]?.GetValue<string>() != "cpu").ToList();
+        GpuApi.PrimeQueues(context, run, queues.Select(q => q!["id"]!.GetValue<uint>()));
+        foreach (var q in queues)
         {
-            if (q!["type"]?.GetValue<string>() == "cpu") continue;
-            var (queue, events) = GpuApi.LoadEvents(context, run, q["id"]!.GetValue<uint>());
+            var (queue, events) = GpuApi.LoadEvents(context, run, q!["id"]!.GetValue<uint>());
             foreach (var e in events)
             {
                 if (e.GlobalId is not long gid) continue;

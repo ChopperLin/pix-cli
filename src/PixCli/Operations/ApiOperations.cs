@@ -22,10 +22,18 @@ internal static class GpuApi
     }
 
     /// <summary>One host request against the run-local copy. The caller's capture is never handed to PIX.</summary>
-    public static JsonObject Request(OperationContext context, GpuPixtool.Run run, string label, JsonObject request)
+    public static JsonObject Request(OperationContext context, GpuPixtool.Run run, string label, JsonObject request, TimeSpan? timeout = null)
     {
+        context.Provenance.Remove("apiHost");
         request["capture"] = Path.GetFullPath(run.CopyPath);
-        var result = new ApiHostRunner(run.Install, run.RunDirectory).Run(label, request, run.Timeout);
+        ApiHostRunner.Result result;
+        try { result = new ApiHostRunner(run.Install, run.RunDirectory).Run(label, request, timeout ?? run.Timeout); }
+        catch (PixCliException ex) when (ex.Details?["invocation"] is JsonObject invocation)
+        {
+            context.Provenance["apiHost"] = invocation.DeepClone();
+            GpuDriverWarning(context, invocation);
+            throw;
+        }
         context.Provenance["apiHost"] = result.Invocation.DeepClone();
         GpuDriverWarning(context, result.Invocation);
         return result.Data;
@@ -49,26 +57,73 @@ internal static class GpuApi
         return uint.TryParse(s, out uint q) ? q : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--queue-id must be a non-negative integer, got '{s}'.");
     }
 
-    /// <summary>All events of one queue (no API call data), cached per capture hash, build and queue.</summary>
+    private static string EventPath(OperationContext context, GpuPixtool.Run run, uint queueId) =>
+        Path.Combine(context.Workspace.Root, "cache", "gpu-api-events", run.Capture.Sha256, CacheFingerprint.Current,
+            run.Install.Admission!.Profile, "queue-" + queueId + ".json");
+
+    private static string DefaultQueuePath(OperationContext context, GpuPixtool.Run run) =>
+        Path.Combine(context.Workspace.Root, "cache", "gpu-api-events", run.Capture.Sha256, CacheFingerprint.Current,
+            run.Install.Admission!.Profile, "default-queue.json");
+
+    private static uint? TryCachedDefaultQueueId(OperationContext context, GpuPixtool.Run run)
+    {
+        if (StaticCaptureCache.TryLoad(DefaultQueuePath(context, run), d => d["queueId"] is JsonValue, out var pointer))
+            return pointer!["queueId"]!.GetValue<uint>();
+        if (GpuApiInventory.TryLoadCached(context, run, "gpu.document", out var doc))
+        {
+            var first = doc!["queues"]?.AsArray().FirstOrDefault(q => q?["type"]?.GetValue<string>() != "cpu");
+            if (first?["id"] is JsonValue id) return id.GetValue<uint>();
+        }
+        return null;
+    }
+
+    private static bool CompleteEvents(JsonObject data, uint? id) =>
+        data["queue"] is JsonObject q && (id == null || q["id"]?.GetValue<uint>() == id)
+        && data["events"] is JsonArray events && q["eventCount"]?.GetValue<int>() == events.Count;
+
+    /// <summary>Open once when several GPU queues need their first index. Single-queue reads share these entries.</summary>
+    internal static HashSet<uint> PrimeQueues(OperationContext context, GpuPixtool.Run run, IEnumerable<uint> ids)
+    {
+        var missing = ids.Distinct().Where(id => !File.Exists(EventPath(context, run, id))).ToHashSet();
+        if (missing.Count < 2) return new HashSet<uint>();
+        var data = Request(context, run, "queue-event-lists", new JsonObject { ["op"] = "gpu.queue-event-lists",
+            ["queueIds"] = new JsonArray(missing.Order().Select(id => (JsonNode)JsonValue.Create(id)!).ToArray()) });
+        var lists = data["lists"]!.AsArray();
+        foreach (uint id in missing)
+        {
+            var list = lists.SingleOrDefault(d => d?["queue"]?["id"]?.GetValue<uint>() == id) as JsonObject;
+            if (list == null || !CompleteEvents(list, id)) throw new PixCliException(ErrorCodes.ArtifactInvalid, $"Incomplete event index for queue {id}.");
+            StaticCaptureCache.Publish(EventPath(context, run, id), list, d => CompleteEvents(d, id));
+        }
+        return missing;
+    }
+
+    /// <summary>All events of one queue (no API call data), cached per capture hash, build and concrete queue id.</summary>
     public static (JsonObject Queue, IReadOnlyList<GpuEvent> Events) LoadEvents(OperationContext context, GpuPixtool.Run run, uint? queueId)
     {
-        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api-events", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
-            run.Install.Admission!.Profile, "queue-" + (queueId?.ToString() ?? "default") + ".json");
+        uint? effectiveId = queueId ?? TryCachedDefaultQueueId(context, run);
         JsonObject data;
-        if (File.Exists(cachePath))
+        bool hit;
+        if (effectiveId is uint concreteId)
         {
-            data = JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject();
-            context.Provenance["cache"] = "hit";
+            data = StaticCaptureCache.Load(EventPath(context, run, concreteId),
+                d => CompleteEvents(d, concreteId), () =>
+            {
+                var request = new JsonObject { ["op"] = "gpu.queue-events", ["queueId"] = concreteId };
+                return Request(context, run, "queue-events-" + concreteId, request);
+            }, out hit);
         }
         else
         {
-            var request = new JsonObject { ["op"] = "gpu.queue-events" };
-            if (queueId != null) request["queueId"] = queueId.Value;
-            data = Request(context, run, "queue-events", request);
-            Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-            File.WriteAllText(cachePath, data.ToJsonString());
-            context.Provenance["cache"] = "miss";
+            data = Request(context, run, "queue-events-default", new JsonObject { ["op"] = "gpu.queue-events" });
+            if (!CompleteEvents(data, null))
+                throw new PixCliException(ErrorCodes.Internal, "Incomplete static document from the PIX API host.");
+            uint resolvedId = data["queue"]!["id"]!.GetValue<uint>();
+            StaticCaptureCache.Publish(EventPath(context, run, resolvedId), data, d => CompleteEvents(d, resolvedId));
+            StaticCaptureCache.Publish(DefaultQueuePath(context, run), new JsonObject { ["queueId"] = resolvedId }, d => d["queueId"] is JsonValue);
+            hit = false;
         }
+        context.Provenance["cache"] = hit ? "hit" : "miss";
         var raw = data["events"]!.AsArray().Select(e => new GpuEvent.Raw(
             e!["index"]!.GetValue<int>(),
             e["parent"]!.GetValue<int>(),
@@ -202,19 +257,26 @@ internal sealed class GpuEventOperation : IOperation
 /// <summary>Cached whole-capture PIX API inventories (resources, API objects). Static: no replay.</summary>
 internal static class GpuApiInventory
 {
+    private static string CachePath(OperationContext context, GpuPixtool.Run run, string op) =>
+        Path.Combine(context.Workspace.Root, "cache", "gpu-api", run.Capture.Sha256, CacheFingerprint.Current,
+            run.Install.Admission!.Profile, op.Replace('.', '-') + ".json");
+
+    private static bool Valid(string op, JsonObject d) => op switch
+    {
+        "gpu.document" => d["queues"] is JsonArray,
+        "gpu.resources" => d["resources"] is JsonArray resources && resources.Count == d["count"]?.GetValue<int>(),
+        "gpu.api-objects" => d["objects"] is JsonArray objects && objects.Count == d["count"]?.GetValue<int>(),
+        _ => d.Count > 0,
+    };
+
+    public static bool TryLoadCached(OperationContext context, GpuPixtool.Run run, string op, out JsonObject? data) =>
+        StaticCaptureCache.TryLoad(CachePath(context, run, op), d => Valid(op, d), out data);
+
     public static JsonObject Load(OperationContext context, GpuPixtool.Run run, string op)
     {
-        string cachePath = Path.Combine(context.Workspace.Root, "cache", "gpu-api", run.Capture.Sha256, PixCli.Tools.CacheFingerprint.Current,
-            run.Install.Admission!.Profile, op.Replace('.', '-') + ".json");
-        if (File.Exists(cachePath))
-        {
-            context.Provenance["cache"] = "hit";
-            return JsonNode.Parse(File.ReadAllText(cachePath))!.AsObject();
-        }
-        var data = GpuApi.Request(context, run, op.Replace("gpu.", ""), new JsonObject { ["op"] = op });
-        Directory.CreateDirectory(Path.GetDirectoryName(cachePath)!);
-        File.WriteAllText(cachePath, data.ToJsonString());
-        context.Provenance["cache"] = "miss";
+        var data = StaticCaptureCache.Load(CachePath(context, run, op), d => Valid(op, d),
+            () => GpuApi.Request(context, run, op.Replace("gpu.", ""), new JsonObject { ["op"] = op }), out bool hit);
+        context.Provenance["cache"] = hit ? "hit" : "miss";
         return data;
     }
 
@@ -224,6 +286,10 @@ internal static class GpuApiInventory
 /// <summary>G3.1: resource inventory with creation-time descriptions.</summary>
 internal sealed class GpuResourcesOperation : IOperation
 {
+    internal static bool HasResourceFlag(string? flags, string expected) =>
+        flags != null && flags.Split(['|', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Contains(expected, StringComparer.OrdinalIgnoreCase);
+
     public OperationSpec Spec { get; } = new(
         "gpu.resources",
         "D3D12 resources of a GPU capture: API object id, debug name, committed/placed/reserved, D3D12_RESOURCE_DESC2, initial state, clear value, heap placement. No replay. Paged.",
@@ -233,6 +299,11 @@ internal sealed class GpuResourcesOperation : IOperation
             GpuPixtool.Capture,
             new ParameterSpec("name-contains", "string", false, "Case-insensitive substring filter on the debug name."),
             new ParameterSpec("dimension", "string", false, "buffer, texture1d, texture2d or texture3d."),
+            new ParameterSpec("width", "int", false, "Exact resource width (bytes for buffers)."),
+            new ParameterSpec("height", "int", false, "Exact height."),
+            new ParameterSpec("mip-levels", "int", false, "Exact mip level count."),
+            new ParameterSpec("format", "string", false, "Exact DXGI format, with or without DXGI_FORMAT_."),
+            new ParameterSpec("flag", "string", false, "One exact D3D12 resource flag, e.g. ALLOW_RENDER_TARGET."),
             new ParameterSpec("api-object-id", "int", false, "Exactly this resource."),
             Page.CursorParameter,
             Page.LimitParameter,
@@ -254,6 +325,19 @@ internal sealed class GpuResourcesOperation : IOperation
             items = items.Where(r => (GpuApiInventory.Str(r, "name") ?? "").Contains(nc, StringComparison.OrdinalIgnoreCase));
         if (dim != null)
             items = items.Where(r => string.Equals(GpuApiInventory.Str(r["desc"], "Dimension"), "D3D12_RESOURCE_DIMENSION_" + dim.ToUpperInvariant(), StringComparison.Ordinal));
+        foreach (var (arg, field) in new[] { ("width", "Width"), ("height", "Height"), ("mip-levels", "MipLevels") })
+            if (GpuShaderReferencesOperation.Optional(context, arg) is ulong number)
+                items = items.Where(r => r["desc"]?[field]?.GetValue<ulong>() == number);
+        if (context.Args.Get("format") is string format)
+        {
+            string expected = format.StartsWith("DXGI_FORMAT_", StringComparison.OrdinalIgnoreCase) ? format : "DXGI_FORMAT_" + format;
+            items = items.Where(r => string.Equals(GpuApiInventory.Str(r["desc"], "Format"), expected, StringComparison.OrdinalIgnoreCase));
+        }
+        if (context.Args.Get("flag") is string flag)
+        {
+            string expected = flag.StartsWith("D3D12_RESOURCE_FLAG_", StringComparison.OrdinalIgnoreCase) ? flag : "D3D12_RESOURCE_FLAG_" + flag;
+            items = items.Where(r => HasResourceFlag(GpuApiInventory.Str(r["desc"], "Flags"), expected));
+        }
         if (context.Args.Get("api-object-id") is { } ids)
         {
             ulong id = ulong.TryParse(ids, out ulong v) ? v : throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--api-object-id must be an integer, got '{ids}'.");
@@ -389,7 +473,7 @@ internal sealed class GpuStateOperation : IOperation
             HeapBacking.AnnotateViews(context, run, views as JsonArray);
             result["resourceViews"] = views;
         }
-        result["note"] = "Static capture-document state (no replay). Root constant values and shader names/hashes may be unavailable on this path; see the per-field error objects. "
+        result["note"] = "Static capture-document state (no replay). For root DWORDs use gpu.root-constants at this Global ID (build-pinned L2, no replay). Shader names/hashes may be unavailable; see per-field errors. "
             + "Heap sampler MinLOD / MaxLOD come from the PIX API's GetSamplerDesc; PIX's descriptor-heap view can show other values for the same sampler (gpu.descriptor-heaps crossCheck lists both). "
             + "A view whose resource.kind is heap is heap-backed (its GPU address lies in an ID3D12Heap): bufferLocationOffset is the offset into the heap and resource.placement the placed resource covering it (gpu.heaps).";
         return result;
@@ -440,7 +524,7 @@ internal sealed class GpuReplayCheckOperation : IOperation
 
     public OperationSpec Spec { get; } = new(
         "gpu.replay-check",
-        "Can this machine replay the capture? Starts one PIX analysis and reports PIX's incompatibility verdict, capture vs analysis device and driver, adapters and timings.",
+        "Check whether a PIX analysis starts with the selected options. Reports PIX's startup verdict, capture vs analysis device and driver, adapters and timings. Resource readback is a separate operation.",
         "atom", "launchesProcesses", GpuApi.Source,
         new[] { GpuPixtool.Capture, Flags, PowerState, AdapterId, GpuPixtool.Timeout },
         new[] { "G0.8 (replay environment)" });
@@ -501,6 +585,7 @@ internal sealed class GpuReplayCheckOperation : IOperation
             return new JsonObject
             {
                 ["replayable"] = false,
+                ["verificationScope"] = "analysis_startup",
                 ["verdict"] = ex.Code,
                 ["message"] = ex.Message,
                 ["captureEnvironment"] = capture,
@@ -513,6 +598,7 @@ internal sealed class GpuReplayCheckOperation : IOperation
         return new JsonObject
         {
             ["replayable"] = true,
+            ["verificationScope"] = "analysis_startup",
             ["verdict"] = "ok",
             ["captureEnvironment"] = capture,
             ["analysis"] = data,

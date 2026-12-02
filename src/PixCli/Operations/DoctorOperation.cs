@@ -7,8 +7,8 @@ namespace PixCli.Operations;
 
 /// <summary>
 /// Checks local dependencies. Reports problems as failed checks instead of failing the call, so
-/// an Agent always gets the whole picture in one result. Starts no capture replay or PIX engine;
-/// the only child process is a bounded `pixtool --help`.
+/// an Agent always gets the whole picture in one result. Host startup checks validate the pinned runtime.
+/// The optional capture check reads a protected copy without replay.
 /// </summary>
 internal sealed class DoctorOperation : IOperation
 {
@@ -24,7 +24,8 @@ internal sealed class DoctorOperation : IOperation
     public OperationSpec Spec { get; } = new(
         "doctor", "Check the PIX install, exact build admission, pixtool command surface, runtimes and workspace.",
         "meta", "launchesProcesses", "cli",
-        new[] { new ParameterSpec("timeout-seconds", "int", false, "Bound for the pixtool --help check.", "30") },
+        new[] { new ParameterSpec("capture", "path", false, "Also verify both hosts can read this GPU capture using a protected copy."),
+            new ParameterSpec("timeout-seconds", "int", false, "Time limit per check. Defaults to 30 seconds for startup and 300 seconds for capture verification.") },
         Array.Empty<string>());
 
     public JsonNode Execute(OperationContext context)
@@ -115,13 +116,76 @@ internal sealed class DoctorOperation : IOperation
             checks.Add(Check("workspace.writable", "fail", ex.Message, new JsonObject { ["root"] = context.Workspace.Root }));
         }
 
+        TimeSpan? captureTimeout = context.Args.Get("timeout-seconds") == null ? null : TimeSpan.FromSeconds(timeoutSeconds);
+        using var run = context.Args.Get("capture") is string path && install?.Admission != null
+            ? PrepareCapture(context, path, captureTimeout, checks) : null;
+        var hosts = new JsonObject();
+        foreach (var kind in new[] { HostKind.PixApi, HostKind.L2 })
+        {
+            string? host = ApiHostRunner.Locate(kind);
+            var facts = new JsonObject
+            {
+                ["path"] = host, ["located"] = host != null, ["startup"] = "not_tested", ["captureVerification"] = "not_tested",
+                ["version"] = host == null ? null : System.Diagnostics.FileVersionInfo.GetVersionInfo(host).FileVersion,
+            };
+            string? problem = host == null ? $"{kind.Executable} missing." : null;
+            if (host != null && install?.Admission != null)
+            {
+                try
+                {
+                    string dir = run?.RunDirectory ?? context.Workspace.CreateRunDirectory("doctor");
+                    var runner = new ApiHostRunner(install, dir, host, kind);
+                    var probe = runner.Run(kind.Directory + "-startup", new JsonObject { ["op"] = "host.check" }, TimeSpan.FromSeconds(timeoutSeconds));
+                    facts["startup"] = "verified";
+                    facts["pixFiles"] = probe.Invocation[kind.IdentityKey]?.DeepClone();
+                    if (run != null)
+                    {
+                        var request = new JsonObject { ["op"] = kind == HostKind.PixApi ? "gpu.document" : "gpu.api-object-inventory",
+                            ["capture"] = run.CopyPath, ["stepTimeoutMs"] = (int)run.Timeout.TotalMilliseconds };
+                        var verified = runner.Run(kind.Directory + "-capture", request, run.Timeout);
+                        facts["captureVerification"] = "verified";
+                        facts["captureOperation"] = request["op"]!.DeepClone();
+                        facts["capture"] = run.Capture.ToKey();
+                        facts["invocation"] = verified.Invocation.DeepClone();
+                    }
+                }
+                catch (PixCliException ex)
+                {
+                    facts[facts["startup"]!.GetValue<string>() == "verified" ? "captureVerification" : "startup"] = "failed";
+                    facts["errorCode"] = ex.Code;
+                    problem = ex.Message;
+                }
+            }
+            hosts[kind.Directory] = facts;
+            checks.Add(Check(kind.Directory, problem == null && install?.Admission != null ? "pass" : "fail", problem, facts.DeepClone().AsObject()));
+        }
         bool healthy = checks.All(c => c!["status"]!.GetValue<string>() != "fail");
         return new JsonObject
         {
             ["healthy"] = healthy,
             ["checks"] = checks,
-            ["l2Host"] = "probe-only: tools/probes/pix-host-probe (not yet a product path)",
+            ["l2Host"] = hosts[HostKind.L2.Directory]!.DeepClone(),
+            ["apiHost"] = hosts[HostKind.PixApi.Directory]!.DeepClone(),
         };
+    }
+
+    private static GpuPixtool.Run? PrepareCapture(OperationContext context, string path, TimeSpan? timeout, JsonArray checks)
+    {
+        try
+        {
+            var run = GpuPixtool.Prepare(context, "doctor", path, timeout: timeout);
+            checks.Add(Check("capture.input", "pass", null, run.Capture.ToKey()));
+            return run;
+        }
+        catch (PixCliException ex)
+        {
+            checks.Add(Check("capture.input", "fail", ex.Message, new JsonObject { ["path"] = path, ["code"] = ex.Code }));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            checks.Add(Check("capture.input", "fail", ex.Message, new JsonObject { ["path"] = path, ["exception"] = ex.GetType().Name }));
+        }
+        return null;
     }
 
     internal static bool HelpListsCommand(string help, string command) =>

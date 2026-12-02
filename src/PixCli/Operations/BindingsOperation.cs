@@ -13,6 +13,15 @@ internal static class GlobalIdTarget
     {
         string s = context.Args.Get(argument) ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--{argument} is required.");
         if (!uint.TryParse(s, out globalId)) throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--{argument} must be a non-negative integer, got '{s}'.");
+        var resolved = Resolve(index, globalId);
+        string name = resolved["name"]!.GetValue<string>();
+        if (argument == "global-id" && context.Args.Get("expect-name") is { } expected && expected != name)
+            throw new PixCliException(ErrorCodes.EventNameMismatch, $"Global ID {globalId} is '{name}', not '{expected}'.");
+        return resolved;
+    }
+
+    internal static JsonObject Resolve(Dictionary<long, List<JsonObject>> index, uint globalId)
+    {
         var hits = index.GetValueOrDefault(globalId) ?? new List<JsonObject>();
         if (hits.Count == 0)
             throw new PixCliException(ErrorCodes.EventNotFound, $"No event with Global ID {globalId} on any GPU queue.",
@@ -20,9 +29,6 @@ internal static class GlobalIdTarget
         if (hits.Count > 1)
             throw new PixCliException(ErrorCodes.EventNotFound, $"Global ID {globalId} names {hits.Count} events; it does not identify one work item.", null,
                 new JsonObject { ["candidates"] = new JsonArray(hits.Select(h => (JsonNode)h.DeepClone()).ToArray()) });
-        string name = hits[0]["name"]!.GetValue<string>();
-        if (argument == "global-id" && context.Args.Get("expect-name") is { } expected && expected != name)
-            throw new PixCliException(ErrorCodes.EventNameMismatch, $"Global ID {globalId} is '{name}', not '{expected}'.");
         return hits[0].DeepClone().AsObject();
     }
 

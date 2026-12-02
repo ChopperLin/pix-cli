@@ -30,13 +30,13 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
             new ParameterSpec("text", "string", false, "Text paged by line: il, isa or none.", "il"),
             new ParameterSpec("isa-index", "int", false, "Which ISA (hardware stage) entry --text isa pages.", "0"),
             Page.CursorParameter, Page.LimitParameter, GpuApi.QueueId,
-            new ParameterSpec("analysis-flags", "list", false, "Only ignore-incompatibilities."),
+            GpuL2.Flags,
             GpuReplayCheckOperation.AdapterId,
             GpuPixtool.Timeout,
         },
         new[] { "G2.13" });
 
-    private static readonly Dictionary<string, string> StageAliases = new(StringComparer.OrdinalIgnoreCase)
+    internal static readonly Dictionary<string, string> StageAliases = new(StringComparer.OrdinalIgnoreCase)
     {
         ["vs"] = "VS", ["ps"] = "PS", ["cs"] = "CS", ["hs"] = "HS", ["ds"] = "DS", ["gs"] = "GS", ["as"] = "AS", ["ms"] = "MS",
     };
@@ -99,7 +99,7 @@ internal sealed class GpuShaderDisassemblyOperation : IOperation
         };
     }
 
-    private static JsonObject Summarize(JsonObject s, string dir)
+    internal static JsonObject Summarize(JsonObject s, string dir)
     {
         ulong id = s["shaderId"]!.GetValue<ulong>();
         string prefix = Path.Combine(dir, $"shader-{id}");

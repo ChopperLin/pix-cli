@@ -79,7 +79,7 @@ internal static class GpuPixtool
     }
 
     /// <param name="capturePath">Default: --capture. A second capture (texture compare side B) passes its own path and provenance key.</param>
-    public static Run Prepare(OperationContext context, string operation, string? capturePath = null, string provenanceKey = "capture")
+    public static Run Prepare(OperationContext context, string operation, string? capturePath = null, string provenanceKey = "capture", TimeSpan? timeout = null)
     {
         capturePath ??= context.Args.Get("capture")
             ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--capture is required.",
@@ -97,7 +97,7 @@ internal static class GpuPixtool
             Install = install,
             RunDirectory = runDir,
             Runner = new PixtoolRunner(install, runDir),
-            Timeout = TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
+            Timeout = timeout ?? TimeSpan.FromSeconds(context.GetInt("timeout-seconds", 300, 5, 3600)),
             WorkspaceRoot = context.Workspace.Root,
             Provenance = context.Provenance,
             CopyProvenanceKey = provenanceKey == "capture" ? "captureCopy" : "captureCopy" + provenanceKey["capture".Length..],
@@ -348,6 +348,7 @@ internal sealed class GpuScreenshotOperation : IOperation
 
     public JsonNode Execute(OperationContext context)
     {
+        PixtoolAtoms.Label(context, "writesLocalArtifacts");
         using var run = GpuPixtool.Prepare(context, Spec.Name);
         string png = run.Artifact("screenshot.png");
         run.Runner.RunChecked("save-screenshot", run.OpenCapture().Command("save-screenshot").Positional(png), run.Timeout);
@@ -373,47 +374,21 @@ internal sealed class GpuExportTargetOperation : IOperation
 
     public JsonNode Execute(OperationContext context)
     {
-        long globalId = context.GetInt("global-id", -1, 0, int.MaxValue);
-        if (globalId < 0) throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--global-id is required.");
+        PixtoolAtoms.Label(context, "writesLocalArtifacts");
         string target = context.Args.Get("target") ?? "rtv0";
-        bool depth = target == "depth";
-        int rtv = 0;
-        if (!depth && !(target.StartsWith("rtv", StringComparison.Ordinal)
-                        && int.TryParse(target.AsSpan(3), NumberStyles.None, CultureInfo.InvariantCulture, out rtv) && rtv is >= 0 and <= 7))
-        {
-            throw new PixCliException(ErrorCodes.UsageInvalidArgument, $"--target must be rtv0..rtv7 or depth, got '{target}'.");
-        }
-
+        TargetExports.ValidateTarget(target);
         using var run = GpuPixtool.Prepare(context, Spec.Name);
-        string csvPath = run.Artifact("events.csv");
-        string png = run.Artifact($"gid{globalId}-{target}.png");
-        var cmd = run.OpenCapture()
-            .Command("save-event-list").Positional(csvPath)
-            .Command("save-resource").Positional(png)
-            .Option("global-id", globalId.ToString(CultureInfo.InvariantCulture));
-        if (depth) cmd.Flag("depth");
-        else cmd.Option("rtv", rtv.ToString(CultureInfo.InvariantCulture));
-
-        PixCliException? failure = null;
-        try { run.Runner.RunChecked("save-resource", cmd, run.Timeout); }
-        catch (PixCliException ex) { failure = ex; }
-
-        // The event list is written before save-resource runs; use it to resolve the exact event.
-        GpuEvent? ev = File.Exists(csvPath) ? EventListCsv.Parse(File.ReadAllText(csvPath)).FirstOrDefault(e => e.GlobalId == globalId) : null;
-        if (ev == null && File.Exists(csvPath))
-        {
-            throw new PixCliException(ErrorCodes.EventNotFound, $"No event with Global ID {globalId} in this capture.",
-                PixCliException.RecoveryAction("list_events", "Run gpu.events --has-global-id true to list GPU work items."));
-        }
-        if (failure != null) throw failure;
-
-        return new JsonObject
-        {
-            ["event"] = ev!.ToJson(includePath: true),
-            ["target"] = target,
-            ["artifact"] = PngInfo.Validate(png),
-            ["note"] = depth ? "Depth PNG is PIX's visual representation, not raw depth values." : null,
-        };
+        GpuL2.LabelEventSource(context);
+        var index = GpuL2.GlobalIdIndex(context, run);
+        var ev = GlobalIdTarget.Resolve(context, run, index, "global-id", out uint gid);
+        context.Provenance["event"] = ev.DeepClone();
+        context.Provenance["target"] = target;
+        var png = run.Artifact($"gid{gid}-{target}.png");
+        var cmd = run.OpenCapture();
+        TargetExports.Append(cmd, png, gid, target);
+        var invocation = run.Runner.RunChecked("save-resource", cmd, run.Timeout);
+        context.Provenance["pixtool"] = invocation.ToJson();
+        return TargetExports.Image(ev, target, png);
     }
 }
 
@@ -437,6 +412,7 @@ internal sealed class CaptureUpgradeOperation : IOperation
 
     public JsonNode Execute(OperationContext context)
     {
+        PixtoolAtoms.Label(context, "writesLocalArtifacts");
         string outArg = context.Args.Get("out") ?? throw new PixCliException(ErrorCodes.UsageInvalidArgument, "--out is required.",
             PixCliException.RecoveryAction("describe_operation", "Run `pix-cli describe capture.upgrade`."));
         string outPath = Path.GetFullPath(outArg);
